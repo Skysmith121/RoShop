@@ -35,7 +35,7 @@
     // https://roshop-dashboard.YOUR-SUBDOMAIN.workers.dev. Deploy once to learn it, then fill it in and redeploy.
     "BASE_URL": "https://roshop.kurtlouie69.workers.dev/",
     // Discord Developer Portal > your application > General Information > Application ID
-    "DISCORD_CLIENT_ID": "REPLACE_WITH_YOUR_DISCORD_APPLICATION_ID",
+    "DISCORD_CLIENT_ID": "1576652770759413982",
     "LOG_LEVEL": "info"
   },
 

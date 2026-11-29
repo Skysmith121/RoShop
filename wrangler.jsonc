@@ -1,0 +1,64 @@
+// RoShop dashboard Worker. Deploy from GitHub with Cloudflare "Workers Builds" (see docs/DEPLOY.md).
+//   Production deploy command: npx wrangler deploy
+//   Staging deploy command:    npx wrangler deploy --env staging
+// Values marked REPLACE_ are YOURS to fill in. Nothing here is invented. Secrets are NOT stored in this
+// file: set DISCORD_CLIENT_SECRET, BOT_TO_DASHBOARD_SECRET and ENCRYPTION_KEY in the Cloudflare dashboard
+// (Worker > Settings > Variables and Secrets).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "roshop-dashboard",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "observability": { "enabled": true },
+
+  // The dashboard's web pages. The Worker serves them itself (so it can add security headers).
+  "assets": { "directory": "./dashboard", "binding": "ASSETS", "run_worker_first": true },
+
+  "d1_databases": [
+    { "binding": "DB", "database_name": "roshop", "database_id": "REPLACE_WITH_YOUR_PRODUCTION_D1_DATABASE_ID" }
+  ],
+
+  // Maintenance every 5 minutes: expire old tasks, purge nonces, revoke and delete expired sessions.
+  "triggers": { "crons": ["*/5 * * * *"] },
+
+  // Rate limiting (needs Wrangler 4.36 or newer). namespace_id values must be unique in YOUR Cloudflare
+  // account: change them if another Worker of yours already uses them. Limits are per Cloudflare location.
+  "ratelimits": [
+    { "name": "API_LIMITER", "namespace_id": "48201", "simple": { "limit": 120, "period": 60 } },
+    { "name": "AUTH_LIMITER", "namespace_id": "48202", "simple": { "limit": 20, "period": 60 } }
+  ],
+
+  "vars": {
+    // Where the dashboard lives, no trailing slash. For workers.dev it looks like
+    // https://roshop-dashboard.YOUR-SUBDOMAIN.workers.dev. Deploy once to learn it, then fill it in and redeploy.
+    "BASE_URL": "REPLACE_WITH_YOUR_DASHBOARD_URL",
+    // Discord Developer Portal > your application > General Information > Application ID
+    "DISCORD_CLIENT_ID": "REPLACE_WITH_YOUR_DISCORD_APPLICATION_ID",
+    "LOG_LEVEL": "info"
+  },
+
+  // A completely separate copy for testing (its own Worker, its own D1 database, its own Discord application).
+  "env": {
+    "staging": {
+      "name": "roshop-dashboard-staging",
+      "workers_dev": true,
+      "observability": { "enabled": true },
+      "assets": { "directory": "./dashboard", "binding": "ASSETS", "run_worker_first": true },
+      "d1_databases": [
+        { "binding": "DB", "database_name": "roshop-staging", "database_id": "REPLACE_WITH_YOUR_STAGING_D1_DATABASE_ID" }
+      ],
+      "triggers": { "crons": ["*/5 * * * *"] },
+      "ratelimits": [
+        { "name": "API_LIMITER", "namespace_id": "48211", "simple": { "limit": 120, "period": 60 } },
+        { "name": "AUTH_LIMITER", "namespace_id": "48212", "simple": { "limit": 20, "period": 60 } }
+      ],
+      "vars": {
+        "BASE_URL": "REPLACE_WITH_YOUR_STAGING_DASHBOARD_URL",
+        "DISCORD_CLIENT_ID": "REPLACE_WITH_YOUR_STAGING_DISCORD_APPLICATION_ID",
+        "LOG_LEVEL": "debug"
+      }
+    }
+  }
+}

@@ -1,0 +1,22 @@
+# Render Blueprint for the Discord BOT only. The dashboard no longer runs on Render: it is a Cloudflare
+# Worker (see wrangler.jsonc). Fill in every variable marked "sync: false" in the Render dashboard.
+#
+# Free-plan note: Render gives each workspace 750 free instance-hours a month, shared by all free web
+# services, and puts idle free services to sleep after 15 minutes. The bot must stay connected to Discord,
+# so keep pinging /health (for example with cron-job.org every 10 minutes) or use a paid instance.
+services:
+  - type: web
+    name: roshop-bot
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node bot/index.js
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - { key: NODE_VERSION, value: "22" }
+      - { key: NODE_ENV, value: production }
+      - { key: LOG_LEVEL, value: info }
+      - { key: DISCORD_BOT_TOKEN, sync: false }
+      - { key: DASHBOARD_URL, sync: false }          # your Worker address, e.g. https://roshop-dashboard.YOU.workers.dev
+      - { key: BOT_TO_DASHBOARD_SECRET, sync: false } # the SAME value as the Worker's secret

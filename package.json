@@ -1,0 +1,19 @@
+{
+  "name": "roshop",
+  "version": "2.0.0",
+  "private": true,
+  "description": "RoShop - Discord-first shop management for Roblox sellers (Cloudflare Worker + D1 dashboard, Render-hosted Discord bot)",
+  "type": "module",
+  "engines": {
+    "node": ">=22 <25"
+  },
+  "scripts": {
+    "start:bot": "node bot/index.js",
+    "test": "node --test --no-warnings test/*.test.js",
+    "dev:ui": "node --no-warnings test/browser/devServer.js 4173",
+    "test:ui": "python3 test/browser/ui_check.py"
+  },
+  "dependencies": {
+    "discord.js": "^14.16.0"
+  }
+}

@@ -1,0 +1,16 @@
+// STAGING VERIFICATION WORKER (see docs/STAGING_VERIFICATION.md). Bind it ONLY to your STAGING database.
+// Deploy with:  npx wrangler deploy --config wrangler.verify.jsonc
+// Then set its secret VERIFY_TOKEN (16+ random characters) and open its workers.dev address.
+// Delete this Worker when you are done.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "roshop-verify",
+  "main": "verify/worker.js",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "assets": { "directory": "./verify/public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "roshop-staging", "database_id": "REPLACE_WITH_YOUR_STAGING_D1_DATABASE_ID" }
+  ]
+}

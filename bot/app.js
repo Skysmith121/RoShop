@@ -110,6 +110,8 @@ export function createBotApp({ config, djs, client, logger, fetchImpl = globalTh
     client.on(E.Error, (error) => { logger.error('discord client error', { error }); });
     client.on(E.Invalidated, () => { logger.error('discord session invalidated; exiting so the host restarts the bot'); onFatal(); });
     client.on(E.InteractionCreate, onInteraction);
+    // A ticket channel deleted by hand (not by the bot) must stop counting as an open order.
+    client.on(E.ChannelDelete, (channel) => { if (channel?.id && runtime.tickets.has(channel.id)) runtime.tickets.delete(channel.id); });
   }
 
   /**

@@ -18,5 +18,6 @@ export function renderLogin(root, query) {
     h('p', { class: 'muted' }, 'Manage your Discord-first Roblox shop: orders, payments and transaction history.'),
     error ? banner('error', MESSAGES[error] ?? 'Login failed. Please try again.') : null,
     h('a', { class: 'btn accent', id: 'login-btn', href: '/auth/login' }, 'Sign in with Discord'),
-    h('p', { class: 'faint' }, 'RoShop checks your Discord name and your roles in the servers you open, every time, to decide what you may do. It never sees your messages. Discord\'s Administrator permission does not give access to RoShop.'))));
+    h('p', { class: 'faint' }, 'RoShop checks your Discord name and your roles in the servers you open, every time, to decide what you may do. It never sees your messages. Discord\'s Administrator permission does not give access to RoShop.'),
+    h('p', { class: 'faint' }, h('a', { href: '/docs' }, 'Documentation'), ' · ', h('a', { href: '/terms' }, 'Terms of Use'), ' · ', h('a', { href: '/privacy' }, 'Privacy Policy')))));
 }

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#030a1c">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="How to order, set up a shop and handle orders with RoShop.">
+<title>Documentation · RoShop</title>
+<link rel="icon" href="/public/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/public/logo-64.png" type="image/png" sizes="64x64">
+<link rel="apple-touch-icon" href="/public/logo-256.png">
+<script src="/public/theme.js"></script>
+<link rel="stylesheet" href="/public/styles.css">
+<link rel="stylesheet" href="/public/legal.css">
+</head>
+<body>
+<header class="topbar"><a class="brand" href="/" aria-label="RoShop, open the dashboard"><img class="brand-logo" src="/public/logo-64.png" alt="" width="34" height="34"><span class="brand-word">Ro<b>Shop</b></span></a><span class="spacer"></span><nav class="legal-links" aria-label="RoShop information"><a href="/docs" aria-current="page">Documentation</a><a href="/terms">Terms of Use</a><a href="/privacy">Privacy Policy</a></nav><a class="btn small accent" href="/">Dashboard</a></header>
+<main class="content legal">
+<h1>Documentation</h1>
+<p class="faint">Last updated: November 30, 2026</p>
+<nav class="card tight toc" aria-label="Contents"><strong>Contents</strong><ol><li><a href="#s1">Getting Started</a></li><li><a href="#s2">Placing an Order (Customers)</a></li><li><a href="#s3">Order Statuses</a></li><li><a href="#s4">Setting Up a Shop (Owners)</a></li><li><a href="#s5">The Dashboard</a></li><li><a href="#s6">Access and Permissions</a></li><li><a href="#s7">Handling Orders (Staff)</a></li><li><a href="#s8">Transactions and Archives</a></li><li><a href="#s9">Notifications</a></li><li><a href="#s10">Key Terms</a></li><li><a href="#s11">Troubleshooting</a></li><li><a href="#s12">Support</a></li></ol></nav>
+<p>Everything you need to use RoShop: how customers order, how sellers set up a shop and handle orders, and what the key terms mean. For legal information, see the <a href="/terms">Terms of Use</a> and <a href="/privacy">Privacy Policy</a>.</p>
+<h2 id="s1">1. Getting Started</h2>
+<p>RoShop lets people buy from Roblox shops that run inside Discord. Customers order through a panel in the seller's server. Sellers set up and manage the shop in the dashboard and handle orders in private tickets.</p><p>To open the dashboard, choose <strong>Sign in with Discord</strong> on the <a href="/">dashboard</a>. Customers do not need the dashboard.</p>
+<h2 id="s2">2. Placing an Order (Customers)</h2>
+<ul>
+<li>In the seller's server, press <strong>Order Here</strong> (or choose a service from the menu if there are several).</li>
+<li>Fill in the order form, including your Roblox username. If something is invalid, you are told what to fix. Nothing is created yet.</li>
+<li>RoShop looks up your Roblox username and shows a private card with the profile it found (name, display name, ID and picture) and your order details. If the name is not found, or Roblox cannot be reached, nothing is ordered and you can try again.</li>
+<li>Check that it is the right account. Press <strong>Confirm &amp; Submit Order</strong> to place the order, or <strong>Wrong Account / Cancel</strong> to stop.</li>
+<li>RoShop creates your private ticket and links it. Only you and the seller's staff can see it.</li>
+<li>In the ticket, press <strong>Choose Payment Method</strong> and pick one from the list. The instructions (and QR code, if any) for that method appear. You can change the method until you submit proof.</li>
+<li>Pay the seller using those instructions, then upload your payment screenshot in the ticket and press <strong>Submit Payment Proof</strong>. Uploading alone does not submit it.</li>
+<li>Wait for staff. The order card always shows the current status and what happens next. If your payment is rejected you are told why and can pay again and submit new proof.</li>
+<li>When staff mark the order completed, the ticket closes.</li>
+</ul><p>You can have only as many open orders as the seller allows (one by default). To stop, ask staff to cancel the order.</p>
+<h2 id="s3">3. Order Statuses</h2>
+<p>Each stage is separate. A screenshot is never treated as a payment, and a verified payment is never treated as a delivery.</p><div class="table-wrap"><table><thead><tr><th>Status</th><th>Meaning</th><th>Waiting for</th></tr></thead><tbody><tr><td>Order Submitted</td><td>The customer confirmed the order and the private ticket was created.</td><td>Customer</td></tr><tr><td>Awaiting Payment</td><td>The customer chooses a payment method, pays the seller, uploads proof and submits it.</td><td>Customer</td></tr><tr><td>Payment Proof Submitted</td><td>The customer submitted proof. It is not confirmed and nobody has reviewed it yet.</td><td>Staff</td></tr><tr><td>Payment Under Review</td><td>A staff member is checking the proof. Still not confirmed.</td><td>Staff</td></tr><tr><td>Payment Verified: Awaiting Fulfillment</td><td>Staff verified the payment. Nothing has been delivered yet.</td><td>Staff</td></tr><tr><td>Fulfillment In Progress</td><td>A staff member is delivering the order. It is not complete yet.</td><td>Staff</td></tr><tr><td>Completed</td><td>Staff marked the order delivered. The result is recorded and the ticket closes.</td><td>None</td></tr><tr><td>Cancelled</td><td>Staff cancelled the order with a reason. The result is recorded and the ticket closes.</td><td>None</td></tr></tbody></table></div>
+<h2 id="s4">4. Setting Up a Shop (Owners)</h2>
+<p>Only the server owner can set a shop up.</p><ul>
+<li>Open the dashboard, sign in with Discord, choose your server and press <strong>Add bot to server</strong>. The button builds the correct invite. The bot needs View Channels, Send Messages, Embed Links, Attach Files, Read Message History, Manage Channels and Manage Roles to build private tickets, and Manage Webhooks if you use notifications.</li>
+<li>Press <strong>Create my shop</strong>. The bot creates a private "RoShop Orders" category and a private payment-configuration channel.</li>
+<li>On <strong>Access</strong>, choose the ticket-staff roles and grant roles the permissions you want (see Section 6).</li>
+<li>On <strong>Settings</strong>, add your payment methods and their instructions. In Discord, run <code>/roshop-qr</code> as the server owner to upload a QR code for a method.</li>
+<li>On <strong>Shop panel</strong>, edit your services and their order-form fields, then publish the panel in a public channel.</li>
+<li>Optional: on <strong>Notifications</strong>, pick a private staff channel to receive new-order and finished-order notices.</li>
+</ul><p>Keep the RoShop bot role above any role it needs to manage, and keep the ticket category private.</p>
+<h2 id="s5">5. The Dashboard</h2>
+<dl>
+<dt>Overview</dt><dd>A checklist for getting your shop ready, and the shop's status.</dd>
+<dt>Transactions</dt><dd>Recorded orders (reference ID and time only), lifetime totals and archives.</dd>
+<dt>Shop panel</dt><dd>What customers see in Discord, your services and their fields, and publishing.</dd>
+<dt>Settings</dt><dd>Shop details, ticket settings and payment methods.</dd>
+<dt>Notifications</dt><dd>The optional staff-channel webhook and what it sends.</dd>
+<dt>Access</dt><dd>Staff roles and role permissions. Only the server owner sees this.</dd>
+</dl><p>You only see the sections your roles allow. Sensitive changes (setup, access, staff roles, payment methods, notifications and archive confirmation) need a Discord login from the last ten minutes. Sessions last four hours.</p>
+<h2 id="s6">6. Access and Permissions</h2>
+<p>The server owner can do everything. Everything else is granted by the owner to Discord roles, one permission at a time. Discord's Administrator permission grants nothing in RoShop, access is re-checked against Discord on every request, and nobody can handle their own order.</p><div class="table-wrap"><table><thead><tr><th>Permission</th><th>Allows</th></tr></thead><tbody><tr><td>view</td><td>Open a server's dashboard and see its overview.</td></tr><tr><td>tickets.manage</td><td>Handle order tickets: review proof, verify or reject payments, start fulfillment. Ticket-staff roles carry only this permission.</td></tr><tr><td>transactions.resolve</td><td>Mark an order completed or cancel it. This writes the permanent record.</td></tr><tr><td>transactions.history</td><td>See the list of recorded transactions.</td></tr><tr><td>settings.edit</td><td>Change shop details, ticket settings, payment methods and services.</td></tr><tr><td>panel.publish</td><td>Publish or update the order panel in Discord.</td></tr><tr><td>archive.manage</td><td>Download and confirm transaction archives.</td></tr><tr><td>webhooks.manage</td><td>Set up and change notifications.</td></tr></tbody></table></div>
+<h2 id="s7">7. Handling Orders (Staff)</h2>
+<ul>
+<li>When the customer submits proof, staff are alerted in the ticket. Press <strong>Start Payment Review</strong> to take the review and open the proof.</li>
+<li>Press <strong>Verify Payment</strong> if the payment is genuine, or <strong>Reject Payment</strong> and give a reason. The customer is told the reason and can submit new proof.</li>
+<li>After verification, press <strong>Start Fulfillment</strong>, deliver the order to the confirmed Roblox account, then press <strong>Mark Completed</strong>.</li>
+<li>To stop at any stage, press <strong>Cancel Order</strong> and give a reason. A cancelled order is recorded as failed.</li>
+</ul><p>Review, verify, reject and start fulfillment need <code>tickets.manage</code>. Mark Completed and Cancel Order need <code>transactions.resolve</code>. Each step can happen only once and only in order, so double clicks and two staff members acting at the same time cannot repeat a step.</p>
+<h2 id="s8">8. Transactions and Archives</h2>
+<p>Completing or cancelling an order records it once with a stable reference ID, the result and the time, even if the dashboard is briefly unreachable, and then the ticket closes. The dashboard shows lifetime totals. Every 100 records can be downloaded as a small file (reference IDs and times only) and then cleared after confirmation. Totals stay exact. The records hold no customer data.</p>
+<h2 id="s9">9. Notifications</h2>
+<p>Optionally, new orders and recorded results can be posted to a private staff channel by a webhook that RoShop creates. Notices contain IDs only, never customer details. Choose a private channel: anyone who can read it sees the notices.</p>
+<h2 id="s10">10. Key Terms</h2>
+<dl>
+<dt>Seller</dt><dd>The server owner running a shop through RoShop.</dd>
+<dt>Staff</dt><dd>Members of roles the owner chose as ticket staff or granted dashboard permissions.</dd>
+<dt>Panel</dt><dd>The message in Discord with the order button or service menu.</dd>
+<dt>Ticket</dt><dd>The private channel created for one confirmed order.</dd>
+<dt>Payment proof</dt><dd>An image the customer uploads to show they paid. It is evidence for staff, not a confirmed payment.</dd>
+<dt>Verification</dt><dd>Staff deciding that a payment is genuine. It is separate from delivery.</dd>
+<dt>Fulfillment</dt><dd>Delivering the purchased Robux or product. It is done by the seller, not by RoShop.</dd>
+<dt>Reference ID</dt><dd>The random identifier (starting TRX-) of a recorded order result.</dd>
+</dl>
+<h2 id="s11">11. Troubleshooting</h2>
+<ul>
+<li><strong>"No Roblox account was found":</strong> check the spelling of the username and try again.</li>
+<li><strong>Roblox could not be reached:</strong> the profile check is needed before ordering. Wait a moment and press Try Again.</li>
+<li><strong>Your confirmation expired:</strong> unconfirmed orders are discarded after fifteen minutes. Press the order button again.</li>
+<li><strong>"No new payment proof found":</strong> upload the screenshot as an image in your ticket after choosing a payment method, then press Submit Payment Proof. Each image can be used once.</li>
+<li><strong>The ticket could not be created:</strong> nothing was ordered, so press Confirm again. If it keeps failing, tell the seller: the bot may be missing a permission in the server.</li>
+<li><strong>You cannot press a button:</strong> your role may not hold the needed permission, or you placed the order yourself. Another staff member must handle it.</li>
+<li><strong>The dashboard seems stuck:</strong> requests now time out and show an error instead of loading forever. Try again, and if it persists check whether the bot is online.</li>
+</ul>
+<h2 id="s12">12. Support</h2>
+<p>Questions and support are available in the <a href="REPLACE_WITH_DISCORD_SUPPORT_INVITE" target="_blank" rel="noopener">RoShop support server</a> or by email at <a href="mailto:REPLACE_WITH_CONTACT_EMAIL">REPLACE_WITH_CONTACT_EMAIL</a>. RoShop is independently operated and is not affiliated with or endorsed by Roblox or Discord.</p>
+</main>
+<footer class="legal-foot"><span>RoShop is independently operated and is not affiliated with Roblox or Discord.</span><span class="legal-foot-links"><a href="/docs">Documentation</a><a href="/terms">Terms of Use</a><a href="/privacy">Privacy Policy</a></span></footer>
+</body>
+</html>

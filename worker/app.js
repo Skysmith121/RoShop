@@ -9,7 +9,8 @@ import { HttpError, createRouter, jsonResponse, parseJson, readText, safeEqual }
 import { registerApiRoutes } from './routes.js';
 
 const ARCHIVE_STATUS = { not_found: 404, already_completed: 410, not_ready: 409, checksum_mismatch: 409, not_confirmed: 409, integrity: 500 };
-const STATIC_OK = /^\/(index\.html|src\/|public\/)/;
+// The dashboard files, plus the three public information pages (served from dashboard/terms.html, privacy.html and docs.html).
+const STATIC_OK = /^\/(index\.html|src\/|public\/|(terms|privacy|docs)\/?$)/;
 
 export function createWorkerApp({ config, db, vault, discord, auth, notifier, logger, assets, externalLimiters = {}, now = () => Date.now() }) {
   const secure = config.baseUrl.startsWith('https:');

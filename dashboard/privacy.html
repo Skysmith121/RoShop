@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#030a1c">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="How RoShop collects, uses, shares and protects personal information.">
+<title>Privacy Policy · RoShop</title>
+<link rel="icon" href="/public/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/public/logo-64.png" type="image/png" sizes="64x64">
+<link rel="apple-touch-icon" href="/public/logo-256.png">
+<script src="/public/theme.js"></script>
+<link rel="stylesheet" href="/public/styles.css">
+<link rel="stylesheet" href="/public/legal.css">
+</head>
+<body>
+<header class="topbar"><a class="brand" href="/" aria-label="RoShop, open the dashboard"><img class="brand-logo" src="/public/logo-64.png" alt="" width="34" height="34"><span class="brand-word">Ro<b>Shop</b></span></a><span class="spacer"></span><nav class="legal-links" aria-label="RoShop information"><a href="/docs">Documentation</a><a href="/terms">Terms of Use</a><a href="/privacy" aria-current="page">Privacy Policy</a></nav><a class="btn small accent" href="/">Dashboard</a></header>
+<main class="content legal">
+<h1>Privacy Policy</h1>
+<p class="faint">Last updated: November 30, 2026</p>
+<nav class="card tight toc" aria-label="Contents"><strong>Contents</strong><ol><li><a href="#s1">Who Is Responsible</a></li><li><a href="#s2">Information We Collect</a></li><li><a href="#s3">Cookies and Local Storage</a></li><li><a href="#s4">How We Use Information</a></li><li><a href="#s5">Legal Bases</a></li><li><a href="#s6">How Information Is Shared</a></li><li><a href="#s7">Retention</a></li><li><a href="#s8">Security</a></li><li><a href="#s9">Your Rights and Choices</a></li><li><a href="#s10">International Transfers</a></li><li><a href="#s11">Children</a></li><li><a href="#s12">Third-Party Services</a></li><li><a href="#s13">Changes to This Policy</a></li><li><a href="#s14">Contact</a></li></ol></nav>
+<p>This Privacy Policy explains how RoShop, an independently operated platform ("RoShop", "we", "us"), collects, uses, shares and protects personal information when you use its website, web dashboard and Discord bot (the "Service"). It should be read together with the <a href="/terms">Terms of Use</a>.</p>
+<h2 id="s1">1. Who Is Responsible</h2>
+<p>RoShop decides how personal information is processed to provide the dashboard, to run the bot, to keep the Service secure and to operate it. Each server owner (the "seller") decides how the Service is used in their own Discord server: which services and payment methods they offer, who their staff are, and what they do with the order information that appears in their order tickets. That order information stays in the seller's Discord server (see Section 2), and the seller is responsible for how they use and keep it.</p>
+<h2 id="s2">2. Information We Collect</h2>
+<p><strong>From Discord when you log in to the dashboard.</strong> Through Discord OAuth2 (scopes "identify", "guilds" and "guilds.members.read") we receive your Discord user ID, username or display name, avatar identifier, the list of servers you belong to (each server's ID, name, icon, whether you own it, and your permission flags), and your roles in a server when you open it, so that we can decide what you may do there. We do not receive your email address.</p><p><strong>Login session data.</strong> A random session token (stored only as a hash), a security token for dashboard actions, your Discord ID, display name and avatar identifier, the time of login, and your Discord access token, which is stored encrypted so that RoShop can re-check your access with Discord. Discord's refresh token is discarded.</p><p><strong>Shop configuration.</strong> For server owners and staff: the server ID, shop name and description, ticket settings (category, payment channel, staff role IDs, how closed tickets are handled), services and their order-form fields, payment method names and instructions as written by the owner, references to QR code messages in Discord, access grants (role IDs and permissions), notification settings, and the names and IDs of channels and roles used by the dashboard's pickers.</p><p><strong>Order information (kept in Discord).</strong> When a customer places an order, the bot handles: the answers on the order form (for example Roblox username, display name, amount, price and remarks), the Roblox profile the customer confirmed (user ID, username, display name, profile link and avatar), the payment method chosen, the payment proof the customer uploads, and the history of each step with the staff member who took it. This is written to the private order ticket in the seller's Discord server, where Discord stores it under the seller's control. RoShop's database does not keep it.</p><p><strong>Roblox data.</strong> To confirm the account for an order, the bot sends the Roblox username the customer entered to Roblox's public interfaces and receives the matching public profile (user ID, username, display name and avatar). The bot keeps unconfirmed orders and recent lookups in memory only, as described in Section 7.</p><p><strong>Transaction records.</strong> When staff complete or cancel an order, RoShop stores the server ID, a random reference ID, the result (successful or failed) and the time. Archive bookkeeping (batch counts and timestamps) is stored too. These records contain no customer names, Roblox usernames, order details or payment proof.</p><p><strong>Operational data.</strong> Queued dashboard actions (their type, the server and the person who requested them), the bot's status heartbeat, short-lived one-time request identifiers, the notification webhook (stored with its token encrypted) and diagnostic logs. Logs record technical details such as request method, path, status and timing, and error details.</p><p><strong>Discord interaction data.</strong> When someone presses a RoShop button, submits a form or uses the /roshop-qr command, Discord sends us their user ID, the server and channel, their roles in that server, and the inputs they provide. In order tickets the bot checks only whether the customer's own messages contain image attachments, to detect an uploaded payment proof. RoShop does not use or store the text of messages.</p><p><strong>Technical data.</strong> Cloudflare processes IP addresses and request metadata when you reach the Service. IP addresses are used transiently for rate limiting and are not stored in the RoShop database.</p><p><strong>What we do not collect.</strong> Roblox passwords or authentication cookies, Discord passwords or email addresses, card or bank details (payments are made directly to the seller, not through RoShop), direct messages, or advertising or analytics data. The Service has no advertising and no analytics or tracking tools.</p>
+<h2 id="s3">3. Cookies and Local Storage</h2>
+<p>The Service uses only what is needed to operate:</p><ul>
+<li><strong>__Host-rs_session</strong>: keeps you logged in to the dashboard. It is HttpOnly, Secure and SameSite=Lax, and lasts at most four hours or until you log out. The four hours are never extended.</li>
+<li><strong>__Host-rs_oauth</strong>: protects the login process against forgery. It lasts ten minutes at most.</li>
+<li><strong>__Host-rs_next</strong>: remembers the page to return to after login. It lasts ten minutes at most.</li>
+<li><strong>roshop-theme</strong> (browser local storage): remembers the colour theme you chose. It stays until you clear your browser data.</li>
+</ul><p>These are strictly necessary or purely a convenience you control. There are no advertising, analytics or third-party tracking cookies. (On an unsecured local test setup the cookie names have no "__Host-" prefix.)</p>
+<h2 id="s4">4. How We Use Information</h2>
+<p>We use information to:</p><ul>
+<li>authenticate you and verify, directly with Discord and on every request, what you are permitted to manage;</li>
+<li>run the order workflow: show the order panel, check the Roblox profile, create tickets, show payment methods, track each status, and record the result of finished orders;</li>
+<li>carry out dashboard actions through the bot, such as setting up a shop or publishing a panel, and re-check permissions when the bot runs them;</li>
+<li>send optional notifications to a private staff channel chosen by the owner;</li>
+<li>secure the Service, prevent abuse and enforce rate limits and the Terms;</li>
+<li>diagnose faults and maintain reliability;</li>
+<li>meet legal obligations.</li>
+</ul><p>We do not sell personal information, do not share it for advertising, and do not build advertising profiles.</p>
+<h2 id="s5">5. Legal Bases</h2>
+<p>Where data protection law requires a legal basis, we rely on: performance of the agreement with you, so that we can provide the features you request; our legitimate interests in operating, securing and improving a reliable service and preventing abuse; your consent where we ask for it, including your authorization on Discord, which you can withdraw by revoking it; and legal obligations.</p>
+<h2 id="s6">6. How Information Is Shared</h2>
+<ul>
+<li><strong>Sellers and their staff.</strong> The owner and staff of a server where you place an order can see your Discord account, your order details, the Roblox account you confirmed and your payment proof in the order ticket. Staff with the right permissions can also see the reference ID, result and time of finished orders in the dashboard.</li>
+<li><strong>Service providers.</strong> Cloudflare provides hosting, compute, database storage and logging for the dashboard and its API. Render hosts the Discord bot.</li>
+<li><strong>Discord and Roblox.</strong> We send requests to their interfaces to operate the Service, including creating channels and messages in a server and looking up a Roblox profile. Roblox receives lookups from our infrastructure rather than your device. Your browser loads avatars and icons directly from Discord's content network, which therefore receives your IP address and device information.</li>
+<li><strong>Legal and safety.</strong> We may disclose information where required by law or to protect the rights, safety and security of users, the Service or others.</li>
+<li><strong>Business changes.</strong> Information may transfer as part of a reorganization or transfer of the Service, subject to this Policy.</li>
+</ul><p>RoShop does not publish your information publicly.</p>
+<h2 id="s7">7. Retention</h2>
+<p>We keep personal information only as long as necessary for the purposes in this Policy:</p><ul>
+<li><strong>Order tickets and their contents:</strong> in the seller's Discord server, under the seller's control. By default a closed ticket's channel is deleted after the delay the seller configured, or the seller can choose to lock it instead. RoShop does not keep a copy.</li>
+<li><strong>Unconfirmed orders and Roblox lookups:</strong> held in the bot's memory only. An order the customer has not confirmed is discarded after fifteen minutes or when the customer cancels it, and a looked-up profile is reused for about ten minutes. Both are lost whenever the bot restarts.</li>
+<li><strong>Login sessions:</strong> until you log out or four hours after login, whichever comes first. Expired sessions are removed, and their Discord access token revoked, by routine maintenance that runs every five minutes.</li>
+<li><strong>Transaction records:</strong> until the owner downloads and confirms the archive of a batch of 100 records, after which the records are cleared. Lifetime totals are kept.</li>
+<li><strong>Queued actions:</strong> finished or expired queue entries are cleared about 24 hours later. One-time request identifiers are cleared shortly after they expire.</li>
+<li><strong>Shop configuration and the notification webhook:</strong> until the owner changes or removes them, or they are no longer needed to operate the Service.</li>
+<li><strong>Logs:</strong> for the time Cloudflare and Render retain them under the configuration of the Service, and only as needed for diagnostics and security.</li>
+</ul><p>We may keep limited information longer where needed to comply with law, resolve disputes or protect the Service.</p>
+<h2 id="s8">8. Security</h2>
+<p>We protect information using encrypted connections, random session tokens stored only as hashes, encryption of Discord access tokens and webhook tokens, HttpOnly cookies, same-origin and CSRF checks on dashboard actions, a strict content security policy, signed requests between the dashboard and the bot, live permission checks with Discord on every request and again when the bot runs a queued action, rate limiting, and secrets held outside source code. No method of transmission or storage is completely secure. Where law requires, we will notify affected people and authorities of a breach.</p>
+<h2 id="s9">9. Your Rights and Choices</h2>
+<p>Depending on where you live, you may have the right to access, correct, delete, restrict or object to the processing of your personal information, to receive a copy of it, to withdraw consent, and to complain to a data protection authority. We do not sell or share personal information for cross-context advertising, and we do not discriminate against anyone for exercising their rights. You can act directly:</p><ul>
+<li>log out to delete your session and revoke the access token it held;</li>
+<li>revoke RoShop's access under Authorized Apps in your Discord settings;</li>
+<li>clear cookies and local storage in your browser;</li>
+<li>for information in an order ticket, ask the seller or server owner, who controls it. Customers can ask staff to cancel their order, which closes the ticket.</li>
+</ul><p>Other requests may be sent to <a href="mailto:REPLACE_WITH_CONTACT_EMAIL">REPLACE_WITH_CONTACT_EMAIL</a>; please use email rather than posting personal information in a public Discord server. We may need to confirm your identity through your Discord login and will respond within the time required by applicable law.</p>
+<h2 id="s10">10. International Transfers</h2>
+<p>Cloudflare and Render operate globally, and Discord and Roblox operate internationally, so information may be processed in countries other than your own. Where applicable law requires safeguards for such transfers, we rely on the mechanisms our providers make available.</p>
+<h2 id="s11">11. Children</h2>
+<p>The Service is not intended for anyone below the minimum age required to use Discord in their country, or below the age of digital consent where it applies. We do not knowingly collect personal information from them and will delete it if we learn that we have.</p>
+<h2 id="s12">12. Third-Party Services</h2>
+<p>Discord, Roblox, Cloudflare and Render handle information under their own policies, which we do not control. Please review them.</p>
+<h2 id="s13">13. Changes to This Policy</h2>
+<p>We may update this Policy from time to time. The updated version takes effect when posted, and the "Last updated" date shows the current version.</p>
+<h2 id="s14">14. Contact</h2>
+<p>Privacy questions and requests may be sent to <a href="mailto:REPLACE_WITH_CONTACT_EMAIL">REPLACE_WITH_CONTACT_EMAIL</a>. General support is also available in the <a href="REPLACE_WITH_DISCORD_SUPPORT_INVITE" target="_blank" rel="noopener">RoShop support server</a>.</p>
+</main>
+<footer class="legal-foot"><span>RoShop is independently operated and is not affiliated with Roblox or Discord.</span><span class="legal-foot-links"><a href="/docs">Documentation</a><a href="/terms">Terms of Use</a><a href="/privacy">Privacy Policy</a></span></footer>
+</body>
+</html>

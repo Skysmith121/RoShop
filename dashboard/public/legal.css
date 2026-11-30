@@ -1,0 +1,29 @@
+/* Styles for the public pages (Terms of Use, Privacy Policy, Documentation). Loaded after styles.css, so the theme
+   variables defined there (light, frost, dark, midnight, ocean, aurora) apply here too. Nothing in styles.css is changed. */
+.legal { max-width: 820px; padding-top: 2rem; }
+.legal h1 { margin-bottom: .25rem; }
+.legal h2 { margin-top: 2rem; padding-top: .2rem; scroll-margin-top: calc(var(--topbar-h, 56px) + .8rem); }
+.legal p, .legal li, .legal dd { line-height: 1.65; }
+.legal ul, .legal ol { margin: 0 0 1rem; padding-left: 1.3rem; }
+.legal li { margin-bottom: .45rem; }
+.legal strong { color: var(--text); }
+.legal code { font: .88em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--code-bg); border: 1px solid var(--line-soft); border-radius: 6px; padding: .08em .4em; overflow-wrap: anywhere; }
+.legal dl { margin: 0 0 1rem; }
+.legal dt { font-weight: 700; margin-top: .8rem; }
+.legal dd { margin: .15rem 0 0; color: var(--text-2); }
+.toc { margin: 1.2rem 0 1.6rem; }
+.toc ol { columns: 2 16rem; column-gap: 2rem; margin: .5rem 0 0; }
+.toc li { margin-bottom: .25rem; break-inside: avoid; }
+.table-wrap { overflow-x: auto; margin: 0 0 1.2rem; border: 1px solid var(--line); border-radius: var(--r-md, 10px); }
+.legal table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+.legal th, .legal td { text-align: left; vertical-align: top; padding: .6rem .8rem; border-bottom: 1px solid var(--line-soft); }
+.legal th { background: var(--surface-2); color: var(--text-2); font-weight: 700; white-space: nowrap; }
+.legal tr:last-child td { border-bottom: 0; }
+.legal-links { display: flex; align-items: center; gap: 1.1rem; margin-right: .4rem; }
+.legal-links a { color: var(--text-2); text-decoration: none; font-weight: 600; font-size: .9rem; }
+.legal-links a:hover, .legal-links a[aria-current="page"] { color: var(--text); text-decoration: underline; text-underline-offset: 5px; }
+.legal-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .6rem 1.5rem; max-width: 820px; margin: 1rem auto 0; padding: 1.4rem clamp(1rem, 3vw, 2.6rem) calc(2.2rem + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line-soft); color: var(--text-3); font-size: .85rem; }
+.legal-foot-links { display: flex; gap: 1.1rem; }
+.legal-foot a { color: var(--text-2); }
+@media (max-width: 620px) { .legal-links { display: none; } .toc ol { columns: 1; } }
+@media print { .topbar, .toc, .legal-foot-links { display: none; } .legal { max-width: none; } body::before { display: none; } }

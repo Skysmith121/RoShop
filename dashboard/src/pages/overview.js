@@ -1,12 +1,12 @@
 import { api } from '../services/api.js';
-import { banner, errorBanner, fmtNumber, h, setChildren } from '../components/ui.js';
+import { banner, errorBanner, fmtNumber, h, setChildren, loading } from '../components/ui.js';
 import { can, shell } from '../components/shell.js';
 
 const tile = (cls, label, value, note) => h('div', { class: `stub ${cls}` }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, fmtNumber(value)), note ? h('div', { class: 'note' }, note) : null);
 const item = (done, title, detail, link) => h('li', {}, h('span', { class: `tick ${done ? 'done' : ''}` }, done ? '✓' : '•'), h('div', {}, h('strong', {}, title), h('div', { class: 'muted' }, detail), link ? h('a', { href: link[0] }, link[1]) : null));
 
 export async function renderOverview(ctx, root, guild) {
-  const content = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Loading…'));
+  const content = h('div', { class: 'stack' }, loading());
   root.append(shell({ me: ctx.me, guild, active: '', content }));
   try {
     const [shop, status] = await Promise.all([api('GET', `/api/guilds/${guild.id}/shop`), api('GET', `/api/guilds/${guild.id}/status`)]);

@@ -1,7 +1,7 @@
 import { api } from '../services/api.js';
-import { banner, checkbox, errorBanner, field, h, numberInput, select, textArea, textInput, toast, withBusy, clear, setChildren } from '../components/ui.js';
+import { banner, checkbox, errorBanner, field, h, numberInput, select, textArea, textInput, toast, withBusy, clear, setChildren, loading } from '../components/ui.js';
 import { can, shell } from '../components/shell.js';
-import { runQueued } from '../components/tasks.js';
+import { runQueued, trackSync } from '../components/tasks.js';
 
 const TYPES = [['text', 'Text'], ['integer', 'Whole number'], ['decimal', 'Number (with decimals)'], ['roblox_username', 'Roblox username']];
 const newField = () => ({ label: 'New field', type: 'text', required: false, style: 'short', placeholder: '' });
@@ -9,7 +9,7 @@ const newService = () => ({ name: 'New service', description: '', priceText: '',
 const move = (list, i, d) => { const j = i + d; if (j < 0 || j >= list.length) return; [list[i], list[j]] = [list[j], list[i]]; };
 
 export async function renderPanel(ctx, root, guild) {
-  const content = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Loading…'));
+  const content = h('div', { class: 'stack' }, loading());
   root.append(shell({ me: ctx.me, guild, active: '/panel', content }));
   let cfg;
   let discord = null;
@@ -38,6 +38,7 @@ export async function renderPanel(ctx, root, guild) {
     setChildren(messages, ...notes);
     toast('Saved');
     draw();
+    trackSync(guild.id, r.syncTaskId);
   }
 
   function fieldEditor(svc, f, i) {

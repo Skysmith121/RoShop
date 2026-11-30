@@ -1,10 +1,10 @@
 // Owner-only: which Discord roles may use which parts of RoShop, and which roles are ticket staff.
 import { api } from '../services/api.js';
-import { banner, checkbox, errorBanner, h, select, toast, withBusy, clear, setChildren } from '../components/ui.js';
+import { banner, checkbox, errorBanner, h, select, toast, withBusy, clear, setChildren, loading } from '../components/ui.js';
 import { shell } from '../components/shell.js';
 
 export async function renderAccess(ctx, root, guild) {
-  const content = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Loading…'));
+  const content = h('div', { class: 'stack' }, loading());
   root.append(shell({ me: ctx.me, guild, active: '/access', content }));
   let state;
   const messages = h('div', {});

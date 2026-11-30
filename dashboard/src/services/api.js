@@ -12,22 +12,35 @@ export class ApiError extends Error {
 let csrfToken = null;
 export const setCsrf = (t) => { csrfToken = t; };
 
-export async function api(method, path, body) {
+// Real in-flight request count, so the page can show a loading indicator only while something is actually happening.
+// Background polling passes { quiet: true } so it does not make the indicator flicker.
+let inFlight = 0;
+const watchers = new Set();
+export const requestsInFlight = () => inFlight;
+export function watchRequests(fn) { watchers.add(fn); return () => watchers.delete(fn); }
+const track = (delta) => { inFlight = Math.max(0, inFlight + delta); for (const fn of watchers) { try { fn(inFlight); } catch { /* a broken watcher must not break requests */ } } };
+
+export async function api(method, path, body, { quiet = false } = {}) {
   const headers = {};
   if (method !== 'GET') {
     headers['content-type'] = 'application/json';
     if (csrfToken) headers['x-csrf-token'] = csrfToken;
   }
-  let res;
+  if (!quiet) track(1);
   try {
-    res = await fetch(path, { method, headers, credentials: 'same-origin', body: body === undefined ? undefined : JSON.stringify(body) });
-  } catch {
-    throw new ApiError(0, { error: 'network', message: 'Could not reach the dashboard server. Check your connection and try again.' });
+    let res;
+    try {
+      res = await fetch(path, { method, headers, credentials: 'same-origin', body: body === undefined ? undefined : JSON.stringify(body) });
+    } catch {
+      throw new ApiError(0, { error: 'network', message: 'Could not reach the dashboard server. Check your connection and try again.' });
+    }
+    let json = null;
+    try { json = await res.json(); } catch { /* empty body */ }
+    if (!res.ok) throw new ApiError(res.status, json);
+    return json;
+  } finally {
+    if (!quiet) track(-1);
   }
-  let json = null;
-  try { json = await res.json(); } catch { /* empty body */ }
-  if (!res.ok) throw new ApiError(res.status, json);
-  return json;
 }
 
 /** Returns the raw Response for file downloads (still checks the status). */
@@ -43,21 +56,44 @@ export async function apiRaw(path) {
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const FINAL = new Set(['succeeded', 'failed', 'expired', 'dead']);
+// A poll that fails for one of these reasons is a hiccup (network, rate limit, Discord or database briefly unavailable).
+const TRANSIENT = new Set([0, 429, 502, 503, 504]);
 
-/** Poll a queued bot task until it finishes. Short network hiccups are tolerated. */
-export async function waitForTask(guildId, taskId, onUpdate = () => {}, { intervalMs = 2000, timeoutMs = 12 * 60 * 1000 } = {}) {
+/**
+ * Follow a queued bot task until it reaches a final state. It ALWAYS finishes:
+ *   - a final task status is returned as it is (succeeded, failed, expired, dead);
+ *   - poll hiccups are tolerated, reported through onTrouble, and polling slows down while they last;
+ *   - if contact stays broken for maxTroubleMs the result is { status: 'unreachable' } instead of waiting silently;
+ *   - after timeoutMs the result is { status: 'expired' };
+ *   - if shouldStop() turns true (the person left the page) the result is { status: 'abandoned' }.
+ * Anything else (for example the session ended) is thrown so the caller can show it.
+ */
+export async function waitForTask(guildId, taskId, onUpdate = () => {}, { intervalMs = 2000, maxIntervalMs = 8000, timeoutMs = 12 * 60 * 1000, maxTroubleMs = 90_000, onTrouble = () => {}, shouldStop = () => false } = {}) {
+  if (!taskId) return { taskId: null, status: 'failed', errorMessage: 'The dashboard did not return a task to follow. Please try again.' };
   const end = Date.now() + timeoutMs;
   let last = null;
+  let troubleSince = 0;
+  let troubleCount = 0;
+  let delay = intervalMs;
   for (;;) {
+    if (shouldStop()) return { ...(last ?? { taskId }), status: 'abandoned', errorMessage: null };
     try {
-      const { task } = await api('GET', `/api/guilds/${guildId}/tasks/${taskId}`);
+      const { task } = await api('GET', `/api/guilds/${guildId}/tasks/${taskId}`, undefined, { quiet: true });
       last = task;
+      if (troubleCount) { troubleCount = 0; troubleSince = 0; delay = intervalMs; onTrouble(null); }
       onUpdate(task);
       if (FINAL.has(task.status)) return task;
     } catch (e) {
-      if (!(e instanceof ApiError) || ![0, 502, 503, 504].includes(e.status)) throw e;
+      if (!(e instanceof ApiError) || !TRANSIENT.has(e.status)) throw e;
+      troubleSince ||= Date.now();
+      troubleCount += 1;
+      delay = Math.min(maxIntervalMs, Math.round(intervalMs * 1.5 ** troubleCount));
+      onTrouble({ count: troubleCount, status: e.status, message: e.message, sinceMs: Date.now() - troubleSince });
+      if (Date.now() - troubleSince >= maxTroubleMs) {
+        return { ...(last ?? { taskId }), status: 'unreachable', errorMessage: 'Lost contact with the dashboard server, so progress cannot be shown. Nothing was cancelled: the bot may still finish. Check again in a moment.' };
+      }
     }
     if (Date.now() > end) return { ...(last ?? { taskId }), status: 'expired', errorMessage: 'This is taking longer than expected. Check that the bot is online.' };
-    await wait(intervalMs);
+    await wait(delay);
   }
 }

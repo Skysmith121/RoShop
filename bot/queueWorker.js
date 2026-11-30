@@ -7,8 +7,17 @@ import { classify, TaskError } from './taskError.js';
 
 const ERROR_BACKOFF = [2000, 5000, 15000, 30000, 60000];
 const KEEPALIVE_MS = 30_000;
+// A handler that never settles (for example Discord holding a request in a long rate-limit queue) would keep renewing its
+// lease forever. Past this limit the attempt is abandoned and reported, so the dashboard shows a real reason and the task retries.
+const EXECUTION_LIMIT_MS = 120_000;
 
-export function createQueueWorker({ dashboard, runtime, handlers, authz, logger, config, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), timers = { setInterval, clearInterval } }) {
+function withDeadline(promise, ms, onTimeout) {
+  let timer;
+  const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(onTimeout()), ms); });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
+export function createQueueWorker({ dashboard, runtime, handlers, authz, logger, config, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), timers = { setInterval, clearInterval }, executionLimitMs = EXECUTION_LIMIT_MS }) {
   let stopped = true;
   let loopPromise = null;
   let wake = null;
@@ -26,7 +35,11 @@ export function createQueueWorker({ dashboard, runtime, handlers, authz, logger,
       if (policy.ownerOnly || policy.scope) {
         await authz.authorize({ guildId: task.guildId, userId: check.value.requestedBy, ownerOnly: policy.ownerOnly, scope: policy.scope, needConfig: task.type !== 'setup_guild' });
       }
-      const out = await handlers[task.type](check.value, task);
+      const out = await withDeadline(
+        Promise.resolve().then(() => handlers[task.type](check.value, task)),
+        executionLimitMs,
+        () => new TaskError('timeout', 'The bot waited too long for Discord to answer. It will try again.', { permanent: false }),
+      );
       return { outcome: 'success', result: out?.result ?? null, secret: out?.secret };
     } catch (e) {
       const err = classify(e);

@@ -8,7 +8,7 @@ export function renderGuilds(ctx, root) {
     : h('div', { class: 'grid2' }, me.guilds.map((g) => {
       const icon = safeUrl(g.iconUrl, ['https://cdn.discordapp.com/']);
       return h('div', { class: 'card stack', 'data-guild': g.id },
-        h('div', { class: 'row' }, icon ? h('img', { class: 'avatar', src: icon, alt: '' }) : h('span', { class: 'avatar' }),
+        h('div', { class: 'row' }, icon ? h('img', { class: 'avatar lg', src: icon, alt: '' }) : h('span', { class: 'avatar lg' }, g.name.slice(0, 1).toUpperCase()),
           h('div', {}, h('h3', {}, g.name), h('span', { class: `pill ${g.registered ? 'ok' : 'mute'}` }, g.registered ? 'Shop set up' : 'Not set up'))),
         h('a', { class: `btn ${g.registered ? '' : 'accent'}`, href: `#/g/${g.id}${g.registered ? '' : '/setup'}` }, g.registered ? 'Open dashboard' : 'Set up shop'),
         g.registered && !g.owner ? h('span', { class: 'faint' }, 'Access given by the server owner') : null);

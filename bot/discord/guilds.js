@@ -9,22 +9,41 @@ const MAX_QR_BYTES = 8 * 1024 * 1024;
 export const OVERWRITE = Object.freeze({ role: 0, member: 1 });
 const EXT_BY_TYPE = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
 
-export function createGuildService({ client, djs, runtime, ui, logger, fetchImpl = globalThis.fetch }) {
+export function createGuildService({ client, djs, runtime, ui, logger, fetchImpl = globalThis.fetch, stepTimeoutMs = 30_000 }) {
   const P = djs.PermissionFlagsBits;
   const T = djs.ChannelType;
   const BOT_ALLOW = [P.ViewChannel, P.SendMessages, P.EmbedLinks, P.AttachFiles, P.ReadMessageHistory, P.ManageChannels];
 
-  /** Discord permission errors become a readable message for the dashboard. */
-  const wrap = async (fn) => {
-    try { return await fn(); } catch (e) {
-      if (e instanceof HttpError) throw e;
-      if (e?.code === 50013 || e?.code === 50001) {
-        throw new HttpError(403, 'missing_permissions', 'The bot is missing permissions. Give it Manage Channels, Manage Roles, View Channels, Send Messages, Embed Links, Attach Files and Read Message History.');
-      }
-      logger.error('discord operation failed', { error: e });
-      throw new HttpError(502, 'discord_error', 'Discord rejected the request.');
-    }
+  // Codes that will never succeed on a retry (bad request shape, server limits). Everything else unknown is retried.
+  const NEVER_RETRY = new Set([50035, 30013, 30005, 50024, 10003, 10004]);
+  const detailOf = (e) => {
+    const text = String(e?.rawError?.message ?? e?.message ?? 'unknown error').replace(/\s+/g, ' ').slice(0, 160);
+    return e?.code ? `${text} (Discord code ${e.code})` : e?.status ? `${text} (HTTP ${e.status})` : text;
   };
+
+  /** Turn whatever Discord (or a stalled request) threw into an error the dashboard can show, saying what was being done. */
+  const explain = (e, doing = 'talking to Discord') => {
+    if (e instanceof HttpError) return e;
+    if (e?.code === 50013 || e?.code === 50001) {
+      return new HttpError(403, 'missing_permissions', 'The bot is missing permissions. Give it Manage Channels, Manage Roles, View Channels, Send Messages, Embed Links, Attach Files and Read Message History.');
+    }
+    if (e?.status === 429) return e; // the queue worker turns this into a timed retry
+    if (NEVER_RETRY.has(e?.code)) return new HttpError(400, 'discord_rejected', `Discord refused the request while ${doing}: ${detailOf(e)}`);
+    logger.error('discord operation failed', { doing, error: e });
+    return new HttpError(502, 'discord_error', `Discord returned an error while ${doing}: ${detailOf(e)}`);
+  };
+  const wrap = async (fn, doing) => {
+    try { return await fn(); } catch (e) { throw explain(e, doing); }
+  };
+
+  /** Give one Discord call a deadline so a stalled request surfaces as a clear, retryable error instead of hanging. */
+  function within(doing, work, ms = stepTimeoutMs) {
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new HttpError(504, 'discord_timeout', `Discord did not answer while ${doing}. This is usually a temporary Discord rate limit, so the bot will try again.`)), ms);
+    });
+    return Promise.race([Promise.resolve(work), deadline]).finally(() => clearTimeout(timer));
+  }
 
   const guildOf = (guildId) => {
     const guild = client.guilds.cache.get(guildId);
@@ -51,27 +70,37 @@ export function createGuildService({ client, djs, runtime, ui, logger, fetchImpl
 
   /** Creates (or finds) the private orders category and payment configuration channel. Safe to repeat. */
   async function setupGuild(guildId) {
-    return wrap(async () => {
+    let doing = 'reading the server';
+    try {
       const guild = guildOf(guildId);
-      await guild.channels.fetch();
+      logger.info('setup: reading channels', { guildId });
+      await within(doing, guild.channels.fetch());
       const find = (type, name) => [...guild.channels.cache.values()].find((c) => c.type === type && c.name === name);
       let category = find(T.GuildCategory, CATEGORY_NAME.toLowerCase()) ?? find(T.GuildCategory, CATEGORY_NAME);
       if (!category) {
-        category = await guild.channels.create({ name: CATEGORY_NAME, type: T.GuildCategory, permissionOverwrites: privateOverwrites(guild, [], { staffCanSend: false }), reason: 'RoShop setup' });
+        doing = 'creating the "RoShop Orders" category';
+        logger.info('setup: creating category', { guildId });
+        category = await within(doing, guild.channels.create({ name: CATEGORY_NAME, type: T.GuildCategory, permissionOverwrites: privateOverwrites(guild, [], { staffCanSend: false }), reason: 'RoShop setup' }));
       }
       let payment = find(T.GuildText, PAYMENT_CHANNEL_NAME);
       if (!payment) {
-        payment = await guild.channels.create({
+        doing = 'creating the payment configuration channel';
+        logger.info('setup: creating payment channel', { guildId });
+        payment = await within(doing, guild.channels.create({
           name: PAYMENT_CHANNEL_NAME, type: T.GuildText, parent: category.id, topic: 'Private RoShop payment configuration. Managed by the bot.',
           permissionOverwrites: privateOverwrites(guild, [], { staffCanSend: false }), reason: 'RoShop setup',
-        });
-        await payment.send({
+        }));
+        doing = 'posting the welcome message in the payment channel';
+        await within(doing, payment.send({
           content: 'This private channel is managed by RoShop. Payment QR codes you add with `/roshop-qr` are stored here as bot messages. Please do not delete them, or customers will not see the QR code.',
           allowedMentions: { parse: [] },
-        });
+        }));
       }
+      logger.info('setup: channels ready', { guildId });
       return { categoryId: category.id, paymentChannelId: payment.id };
-    });
+    } catch (e) {
+      throw explain(e, doing);
+    }
   }
 
   async function applyStaffAccess(guild, config) {
@@ -117,7 +146,7 @@ export function createGuildService({ client, djs, runtime, ui, logger, fetchImpl
     runtime.shops.set(guildId, config);
     await applyStaffAccess(guild, config).catch((e) => logger.warn('could not update staff access', { error: e }));
     if (!publish) return { ok: true };
-    return wrap(() => publishPanel(guild, config, channelId ?? config.panel?.channelId));
+    return wrap(() => publishPanel(guild, config, channelId ?? config.panel?.channelId), 'publishing the shop panel');
   }
 
   /** Download the QR image from the bot's own message in the private channel. Returns null if unavailable. */

@@ -1,12 +1,12 @@
 import { api, apiRaw } from '../services/api.js';
-import { banner, confirmDialog, errorBanner, fmtDate, fmtNumber, h, toast, withBusy, clear, setChildren } from '../components/ui.js';
+import { banner, confirmDialog, errorBanner, fmtDate, fmtNumber, h, toast, withBusy, clear, setChildren, loading } from '../components/ui.js';
 import { can, shell } from '../components/shell.js';
 
 const PAGE = 50;
 const hex = (buffer) => [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 export async function renderTransactions(ctx, root, guild) {
-  const archiveBox = h('div', {}, h('p', { class: 'muted' }, 'Loading archive status…'));
+  const archiveBox = h('div', {}, loading('Loading archive status…'));
   const tbody = h('tbody', {});
   const more = h('div', { class: 'row' });
   const notice = h('div', {});

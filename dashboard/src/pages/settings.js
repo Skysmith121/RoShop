@@ -1,9 +1,10 @@
 import { api } from '../services/api.js';
-import { banner, checkbox, errorBanner, field, h, numberInput, select, textArea, textInput, toast, withBusy, clear, setChildren } from '../components/ui.js';
+import { banner, checkbox, errorBanner, field, h, numberInput, select, textArea, textInput, toast, withBusy, clear, setChildren, loading } from '../components/ui.js';
 import { shell } from '../components/shell.js';
+import { trackSync } from '../components/tasks.js';
 
 export async function renderSettings(ctx, root, guild) {
-  const content = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Loading…'));
+  const content = h('div', { class: 'stack' }, loading());
   root.append(shell({ me: ctx.me, guild, active: '/settings', content }));
   let cfg;
   const messages = h('div', {});
@@ -34,6 +35,7 @@ export async function renderSettings(ctx, root, guild) {
         if (r.panelStale) messages.append(banner('warn', 'The published panel was not updated because you do not have permission to publish it.'));
         toast('Settings saved');
         draw();
+        trackSync(guild.id, r.syncTaskId); // shows the bot picking up the change; never blocks
       } catch (e) { setChildren(messages, errorBanner(e)); }
     }));
     setChildren(content, h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Settings'), h('p', { class: 'muted' }, 'Shop details, tickets and payment methods.'))),

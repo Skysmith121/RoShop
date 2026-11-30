@@ -13,6 +13,9 @@ import { renderAccess } from './pages/access.js';
 
 const root = document.getElementById('app');
 const ctx = { me: null };
+// Re-read who I am (servers, whether each has a shop, and my permissions). Pages call this after something changes it,
+// so navigation never works from a stale copy.
+ctx.refreshMe = async () => { await loadMe(); if (!ctx.me) throw new ApiError(401, { error: 'unauthenticated', message: 'Please log in again.' }); };
 
 async function loadMe() {
   try {
@@ -63,7 +66,7 @@ async function render() {
 }
 
 document.addEventListener('click', async (event) => {
-  if (event.target?.id !== 'logout') return;
+  if (!event.target?.closest?.('#logout')) return;
   try { await api('POST', '/auth/logout'); } catch { /* the session may already be gone */ }
   ctx.me = null;
   location.hash = '#/';

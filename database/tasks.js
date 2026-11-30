@@ -73,7 +73,9 @@ export function createTaskStore(q, { now = () => new Date().toISOString() } = {}
     const t = now();
     const expired = await q("UPDATE bot_tasks SET status = 'expired', error_code = 'expired', error_message = 'The bot did not run this in time.', updated_at = ?1, completed_at = ?1 WHERE status = 'queued' AND expires_at <= ?1", [t]);
     const dead = await q("UPDATE bot_tasks SET status = 'dead', error_code = 'attempts_exhausted', error_message = 'The bot could not finish this task.', updated_at = ?1, completed_at = ?1 WHERE status = 'leased' AND lease_expires_at <= ?1 AND attempts >= max_attempts", [t]);
-    const lapsed = await q("UPDATE bot_tasks SET status = 'expired', error_code = 'expired', error_message = 'The bot did not finish this in time.', updated_at = ?1, completed_at = ?1 WHERE status = 'leased' AND lease_expires_at <= ?1 AND expires_at <= ?1", [t]);
+    // A running task that is past its own deadline is over, even if the bot keeps renewing its lease (a handler that
+    // hangs would otherwise hold the task, the guild's queue and the dashboard's progress display forever).
+    const lapsed = await q("UPDATE bot_tasks SET status = 'expired', error_code = 'expired', error_message = 'The bot did not finish this in time.', updated_at = ?1, completed_at = ?1 WHERE status = 'leased' AND expires_at <= ?1", [t]);
     return { expired: expired.changes + lapsed.changes, dead: dead.changes };
   }
 
@@ -114,7 +116,8 @@ export function createTaskStore(q, { now = () => new Date().toISOString() } = {}
   }
 
   async function extendLease(taskId, leaseId) {
-    const { changes } = await q("UPDATE bot_tasks SET lease_expires_at = ?3, updated_at = ?4 WHERE task_id = ?1 AND lease_id = ?2 AND status = 'leased'", [taskId, leaseId, iso(nowMs() + LEASE_MS), now()]);
+    const t = now();
+    const { changes } = await q("UPDATE bot_tasks SET lease_expires_at = ?3, updated_at = ?4 WHERE task_id = ?1 AND lease_id = ?2 AND status = 'leased' AND expires_at > ?4", [taskId, leaseId, iso(nowMs() + LEASE_MS), t]);
     return changes === 1;
   }
 
@@ -159,7 +162,16 @@ export function createTaskStore(q, { now = () => new Date().toISOString() } = {}
   }
 
   async function getTask(guildId, taskId) {
-    const { rows } = await q('SELECT * FROM bot_tasks WHERE guild_id = ?1 AND task_id = ?2', [guildId, taskId]);
+    const read = () => q('SELECT * FROM bot_tasks WHERE guild_id = ?1 AND task_id = ?2', [guildId, taskId]);
+    let { rows } = await read();
+    const r = rows[0];
+    const t = now();
+    // The dashboard polls this. If the task is overdue (or out of attempts) settle it now instead of waiting for the
+    // next bot poll or the maintenance cron, so a progress display can never outlive the work.
+    if (r && (r.status === 'queued' || r.status === 'leased') && (r.expires_at <= t || (r.status === 'leased' && r.lease_expires_at <= t && Number(r.attempts) >= Number(r.max_attempts)))) {
+      await sweep();
+      ({ rows } = await read());
+    }
     return publicTask(rows[0]);
   }
 

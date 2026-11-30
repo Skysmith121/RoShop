@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { OWNER, OWNED_GUILD, STAFF, ROLE_OK, startFullStack } from '../helpers/fullStack.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../../dashboard');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const port = Number(process.argv[2] ?? 4173);
 const baseUrl = `http://127.0.0.1:${port}`;
 

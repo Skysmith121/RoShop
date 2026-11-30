@@ -1,11 +1,11 @@
 // The notification webhook. The browser never sees the webhook's address or token: it only chooses a channel.
 import { api } from '../services/api.js';
-import { banner, checkbox, confirmDialog, errorBanner, fmtDate, h, select, toast, withBusy, clear, setChildren } from '../components/ui.js';
+import { banner, checkbox, confirmDialog, errorBanner, fmtDate, h, select, toast, withBusy, clear, setChildren, loading } from '../components/ui.js';
 import { shell } from '../components/shell.js';
 import { runQueued } from '../components/tasks.js';
 
 export async function renderWebhooks(ctx, root, guild) {
-  const content = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Loading…'));
+  const content = h('div', { class: 'stack' }, loading());
   root.append(shell({ me: ctx.me, guild, active: '/webhooks', content }));
   let hook; let channels = null; let channelError = null;
   const messages = h('div', {});

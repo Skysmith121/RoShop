@@ -13,7 +13,8 @@ const MESSAGES = {
 export function renderLogin(root, query) {
   const error = query.get('error');
   root.append(topbar(null), h('main', { class: 'content' }, h('div', { class: 'card login-card stack' },
-    h('div', { class: 'brand' }, 'Ro', h('b', {}, 'Shop')),
+    h('img', { class: 'login-logo', src: '/public/logo-256.png', alt: 'RoShop', width: 120, height: 120 }),
+    h('h1', { class: 'login-title' }, 'Ro', h('b', {}, 'Shop')),
     h('p', { class: 'muted' }, 'Manage your Discord-first Roblox shop: orders, payments and transaction history.'),
     error ? banner('error', MESSAGES[error] ?? 'Login failed. Please try again.') : null,
     h('a', { class: 'btn accent', id: 'login-btn', href: '/auth/login' }, 'Sign in with Discord'),

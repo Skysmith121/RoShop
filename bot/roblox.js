@@ -3,7 +3,7 @@
 // one retry on a rate limit or server error, and a short cache so repeated lookups of one name cost one call.
 const USERS_URL = 'https://users.roblox.com/v1/usernames/users';
 const THUMB_URL = 'https://thumbnails.roblox.com/v1/users/avatar-headshot';
-const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
+const USERNAME_RE = /^[A-Za-z0-9_]{3,35}$/;
 
 export function createRobloxClient({ fetchImpl = globalThis.fetch, timeoutMs = 8000, maxConcurrent = 3, cacheMs = 10 * 60_000, retryDelayMs = 800, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const cache = new Map(); // lowercase name -> { at, profile }

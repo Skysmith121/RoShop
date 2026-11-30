@@ -685,6 +685,25 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
   }
 
   // ------------------------------------------------------------------ recovery after a restart
+  /**
+   * Drop tracked tickets whose channel no longer exists (a delete event can be missed), so they stop counting as open orders.
+   * Each candidate is confirmed with a direct fetch and removed only on Discord's "unknown channel" answer (10003); any other
+   * error leaves it alone. Tickets with a resolution not yet stored are kept so the record can still be delivered.
+   */
+  async function pruneDeleted(guildId, guild) {
+    for (const [channelId, ticket] of [...runtime.tickets]) {
+      if (ticket.guildId !== guildId || ticket.status === TICKET_STATUS.CLOSED || (ticket.resolution && !ticket.resolution.done)) continue;
+      if (guild.channels.cache.has?.(channelId)) continue;
+      try { await client.channels.fetch(channelId); } catch (e) {
+        if (e?.code !== 10003) continue;
+        if (ticket.retryTimer) { timers.clearTimeout(ticket.retryTimer); ticket.retryTimer = null; }
+        ticket.status = TICKET_STATUS.CLOSED;
+        runtime.tickets.delete(channelId);
+        logger.info('removed a ticket whose channel no longer exists', { guildId, channelId });
+      }
+    }
+  }
+
   /** Rebuild tickets from Discord (topic + control message footer) for every registered guild. */
   async function recover() {
     const recovered = [];
@@ -700,6 +719,7 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
           const ticket = await rebuildTicket(guildId, channel, topic);
           if (ticket) { runtime.tickets.set(channel.id, ticket); recovered.push(ticket); }
         }
+        await pruneDeleted(guildId, guild); // only reached when the channel list above was fetched successfully
       } catch (e) { logger.error('ticket recovery failed for a server', { guildId, error: e }); }
     }
     resolution.resume(recovered);

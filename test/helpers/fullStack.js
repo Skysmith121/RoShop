@@ -15,7 +15,27 @@ export const STAFF = '600000000000000002';
 export const STRANGER = '600000000000000003';
 export const TICKETER = '600000000000000004';
 
+/** A stand-in for the Roblox lookup. mode: 'found' | 'down'. Names in `missing` are not found. This is NOT the real Roblox API. */
+export function createFakeRoblox() {
+  const state = { calls: [], mode: 'found', missing: new Set(), delayMs: 0, inFlight: 0, maxInFlight: 0 };
+  return {
+    state,
+    async lookup(username) {
+      state.calls.push(username);
+      state.inFlight += 1; state.maxInFlight = Math.max(state.maxInFlight, state.inFlight);
+      try {
+        if (state.delayMs) await new Promise((r) => setTimeout(r, state.delayMs));
+        if (state.mode === 'down') return { status: 'unavailable' };
+        if (state.missing.has(String(username).toLowerCase())) return { status: 'not_found' };
+        const id = String(4000000000 + [...String(username)].reduce((n, c) => n + c.charCodeAt(0), 0));
+        return { status: 'found', profile: { id, name: username, displayName: `${username} (display)`, avatarUrl: 'https://tr.rbxcdn.com/fake.png', profileUrl: `https://www.roblox.com/users/${id}/profile` } };
+      } finally { state.inFlight -= 1; }
+    },
+  };
+}
+
 export async function startFullStack({ background = false, baseUrl = BASE, assets } = {}) {
+  const roblox = createFakeRoblox();
   const w = await makeWorker({ nowMs: Date.now(), baseUrl, assets });
   w.fake.users.set(OWNER, 'Owner');
   w.fake.guilds.set(OWNER, [{ id: OWNED_GUILD, name: 'Owned Server', owner: true, permissions: '0', icon: null }]);
@@ -56,7 +76,7 @@ export async function startFullStack({ background = false, baseUrl = BASE, asset
   };
   const botConfig = Object.freeze({ isProduction: false, port: 0, logLevel: 'error', discordToken: 'x'.repeat(60), dashboardUrl: baseUrl, botToDashboardSecret: BOT_SECRET, allowOwnerSelfResolve: false, requestMessageContent: true, botVersion: 'test' });
 
-  const makeBot = (client = discord.client, extra = {}) => createBotApp({ config: botConfig, djs: discord.djs, client, logger: silentLogger, fetchImpl, sleep: () => new Promise((r) => setTimeout(r, 1)), timers, background, ...extra });
+  const makeBot = (client = discord.client, extra = {}) => createBotApp({ config: botConfig, djs: discord.djs, client, logger: silentLogger, fetchImpl, sleep: () => new Promise((r) => setTimeout(r, 1)), timers, background, roblox, ...extra });
   let bot = makeBot();
   bot.attach();
   discord.client.emit('ready');
@@ -120,7 +140,7 @@ export async function startFullStack({ background = false, baseUrl = BASE, asset
   const stop = async () => { await bot.stop(); };
   return {
     w, db: w.db, fake: { ...Object.fromEntries([['db', w.binding.sqlite]]), count: (t, where = '1=1') => w.binding.sqlite.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE ${where}`).get().n },
-    discord, queue, intervals, timers, net, login, drain, provision, publishPanel, currentConfig, runTimers, settle, stop, shopChannel, botConfig,
+    discord, roblox, queue, intervals, timers, net, login, drain, provision, publishPanel, currentConfig, runTimers, settle, stop, shopChannel, botConfig,
     setDown: (v) => { net.down = v; }, setTransactionsDown: (v) => { net.transactionsDown = v; },
     get bot() { return bot; },
     /** Simulate a process restart: a brand-new bot instance and client over the same Discord state. */

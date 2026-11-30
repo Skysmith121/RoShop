@@ -18,6 +18,7 @@ export function createFakeDjs() {
   }
   chain(EmbedBuilder, [['setTitle', 'title'], ['setDescription', 'description'], ['setColor', 'color'], ['setFooter', 'footer']]);
   EmbedBuilder.prototype.setImage = function setImage(url) { this.data.image = { url }; return this; };
+  EmbedBuilder.prototype.setThumbnail = function setThumbnail(url) { this.data.thumbnail = { url }; return this; };
   class ActionRowBuilder extends Builder {
     constructor() { super(); this.data.components = []; }
     addComponents(...c) { this.data.components.push(...c.flat().map((x) => x.toJSON())); return this; }

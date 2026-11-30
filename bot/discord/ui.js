@@ -51,29 +51,55 @@ export function createUi(djs) {
   function statusText(ticket) {
     const r = ticket.resolution;
     const label = r ? (r.outcome === 'successful' ? 'Successful' : 'Failed') : '';
-    if (r?.done) return `Closed — ${label}`;
+    if (r?.done) return r.outcome === 'successful' ? 'Completed' : 'Cancelled';
     if (r?.ambiguous) return `Resolution Pending (${label}) — possibly already recorded`;
     if (r) return `Resolution Pending (${label})`;
+    if (ticket.status === TICKET_STATUS.AWAITING_FULFILLMENT) return 'Payment Verified — Awaiting Fulfillment';
     return ticket.status;
+  }
+
+  /** One plain sentence telling the customer where their order stands and what happens next. */
+  function nextStep(ticket) {
+    if (ticket.resolution) return null;
+    const S = TICKET_STATUS;
+    switch (ticket.status) {
+      case S.ORDER_SUBMITTED: return 'Your order was received. Setting up your payment step…';
+      case S.AWAITING_PAYMENT: return ticket.flow?.methodId
+        ? 'Pay using the instructions above, upload your payment proof (a screenshot) in this channel, then press Submit Payment Proof. Uploading alone does not submit it.'
+        : 'Press Choose Payment Method to see how to pay.';
+      case S.PROOF_SUBMITTED: return 'Your payment proof was received. Staff will review it. Your payment is NOT confirmed yet.';
+      case S.UNDER_REVIEW: return 'Staff are reviewing your payment proof. Your payment is NOT confirmed yet.';
+      case S.AWAITING_FULFILLMENT: return 'Your payment was verified. Staff will deliver your order next. It is not delivered yet.';
+      case S.FULFILLING: return 'Staff are delivering your order now. It is not complete until staff mark it completed.';
+      default: return null;
+    }
   }
 
   function colorOf(ticket) {
     const r = ticket.resolution;
     if (r?.done) return r.outcome === 'successful' ? COLORS.green : COLORS.red;
     if (r) return COLORS.orange;
-    return { [TICKET_STATUS.VERIFYING_PAYMENT]: COLORS.blue, [TICKET_STATUS.PROCESSING_ORDER]: COLORS.purple }[ticket.status] ?? COLORS.amber;
+    const S = TICKET_STATUS;
+    return { [S.PROOF_SUBMITTED]: COLORS.blue, [S.UNDER_REVIEW]: COLORS.blue, [S.AWAITING_FULFILLMENT]: COLORS.purple, [S.FULFILLING]: COLORS.purple }[ticket.status] ?? COLORS.amber;
   }
 
   function buttons(ticket) {
     const r = ticket.resolution;
+    const S = TICKET_STATUS;
     const b = (id, label, style) => new ButtonBuilder().setCustomId(`rs:t:${id}`).setLabel(label).setStyle(style);
+    const cancel = (style = ButtonStyle.Danger) => b('fail', 'Cancel Order', style);
     let list = [];
-    if (r?.done || ticket.status === TICKET_STATUS.CLOSED) list = [];
+    if (r?.done || ticket.status === S.CLOSED) list = [];
     else if (r?.ambiguous) list = [b('force', 'Record Anyway', ButtonStyle.Danger), b('already', 'Already Recorded', ButtonStyle.Secondary)];
     else if (r) list = [];
-    else if (ticket.status === TICKET_STATUS.AWAITING_PAYMENT) list = [b('paid', "I've Sent Payment", ButtonStyle.Primary), b('fail', 'Mark Failed', ButtonStyle.Danger), b('proof', 'Payment Proof', ButtonStyle.Secondary)];
-    else if (ticket.status === TICKET_STATUS.VERIFYING_PAYMENT) list = [b('verify', 'Payment Verified', ButtonStyle.Success), b('unpaid', 'Payment Not Received', ButtonStyle.Secondary), b('fail', 'Mark Failed', ButtonStyle.Danger), b('proof', 'Payment Proof', ButtonStyle.Secondary)];
-    else if (ticket.status === TICKET_STATUS.PROCESSING_ORDER) list = [b('success', 'Mark Successful', ButtonStyle.Success), b('fail', 'Mark Failed', ButtonStyle.Danger)];
+    else if (ticket.status === S.AWAITING_PAYMENT) {
+      list = ticket.flow?.methodId
+        ? [b('submitproof', 'Submit Payment Proof', ButtonStyle.Success), b('pay', 'Change Payment Method', ButtonStyle.Secondary), cancel()]
+        : [b('pay', 'Choose Payment Method', ButtonStyle.Primary), cancel()];
+    } else if (ticket.status === S.PROOF_SUBMITTED) list = [b('review', 'Start Payment Review', ButtonStyle.Primary), cancel(ButtonStyle.Secondary)];
+    else if (ticket.status === S.UNDER_REVIEW) list = [b('verify', 'Verify Payment', ButtonStyle.Success), b('reject', 'Reject Payment', ButtonStyle.Danger), cancel(ButtonStyle.Secondary)];
+    else if (ticket.status === S.AWAITING_FULFILLMENT) list = [b('startful', 'Start Fulfillment', ButtonStyle.Primary), cancel(ButtonStyle.Secondary)];
+    else if (ticket.status === S.FULFILLING) list = [b('success', 'Mark Completed', ButtonStyle.Success), cancel()];
     return list.length ? [new ActionRowBuilder().addComponents(...list)] : [];
   }
 
@@ -82,12 +108,61 @@ export function createUi(djs) {
     const base = ticket.embedBase;
     const embed = new EmbedBuilder().setTitle(base.title).setDescription(base.description).setColor(colorOf(ticket))
       .addFields(...base.fields, { name: `${SYSTEM_FIELD}Status`, value: trunc(statusText(ticket), 1024) });
+    if (base.thumbnailUrl) embed.setThumbnail(base.thumbnailUrl);
+    const next = nextStep(ticket);
+    if (next) embed.addFields({ name: `${SYSTEM_FIELD}What happens next`, value: trunc(next, 1024) });
+    if (ticket.flow?.methodLabel) embed.addFields({ name: `${SYSTEM_FIELD}Payment Method`, value: trunc(ticket.flow.methodLabel, 1024), inline: true });
     if (ticket.resolution) embed.addFields({ name: `${SYSTEM_FIELD}Reference`, value: ticket.resolution.referenceId });
     if (ticket.notice) embed.addFields({ name: `${SYSTEM_FIELD}Notice`, value: trunc(ticket.notice, 1024) });
-    embed.setFooter({ text: encodeFooter({ status: ticket.status, resolution: ticket.resolution }) });
+    embed.setFooter({ text: encodeFooter({ status: ticket.status, resolution: ticket.resolution, flow: ticket.flow }) });
     const payload = { embeds: [embed], components: buttons(ticket), allowedMentions: { parse: [] } };
     if (mentions) { payload.content = mentions.text; payload.allowedMentions = mentions.allowed; }
     return payload;
+  }
+
+  /**
+   * Shown privately to the customer BEFORE any ticket exists: the Roblox profile that was found and the order,
+   * so they can see they are ordering for the right account. state 'ready' | 'lookup_failed'.
+   */
+  function confirmMessage({ draftId, service, order, profile = null, state = 'ready', note = null }) {
+    const embed = new EmbedBuilder().setTitle(trunc(`Confirm your order · ${service.name}`, 256)).setColor(state === 'ready' ? COLORS.blue : COLORS.orange);
+    const row = new ActionRowBuilder();
+    if (state === 'ready') {
+      embed.setDescription(profile ? 'Check that this is the right Roblox account. Your order is NOT placed until you press Confirm.' : 'Check your order details. Your order is NOT placed until you press Confirm.');
+      if (profile?.avatarUrl) embed.setThumbnail(profile.avatarUrl);
+      if (profile) {
+        embed.addFields(
+          { name: 'Roblox Username', value: trunc(profile.name, 1024), inline: true },
+          { name: 'Display Name', value: trunc(profile.displayName, 1024), inline: true },
+          { name: 'Roblox ID', value: profile.id, inline: true },
+          { name: 'Profile', value: profile.profileUrl },
+        );
+      }
+      row.addComponents(new ButtonBuilder().setCustomId(`rs:c:ok:${draftId}`).setLabel('Confirm & Submit Order').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId(`rs:c:no:${draftId}`).setLabel('Wrong Account / Cancel').setStyle(ButtonStyle.Secondary));
+    } else {
+      embed.setDescription(trunc(note ?? 'The Roblox account could not be checked right now.', 4000));
+      row.addComponents(new ButtonBuilder().setCustomId(`rs:c:retry:${draftId}`).setLabel('Try Again').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId(`rs:c:no:${draftId}`).setLabel('Cancel').setStyle(ButtonStyle.Secondary));
+    }
+    embed.addFields(...order.values.filter((v) => v.value !== '').map((v) => ({ name: trunc(v.label, 256), value: trunc(v.value, 1024), inline: true })));
+    return { content: '', embeds: [embed], components: [row], allowedMentions: { parse: [] } };
+  }
+
+  /** The customer's private list of the shop's currently supported payment methods. */
+  function paymentPicker(methods) {
+    const menu = new StringSelectMenuBuilder().setCustomId('rs:pay').setPlaceholder('Choose a payment method')
+      .addOptions(methods.slice(0, 25).map((m) => ({ label: trunc(m.label, 100), value: m.id })));
+    return { content: 'How would you like to pay? Pick one of the methods this shop supports.', components: [new ActionRowBuilder().addComponents(menu)], allowedMentions: { parse: [] } };
+  }
+
+  /** Staff must give a reason to reject a payment or cancel an order. kind: 'reject' | 'cancel' */
+  function reasonModal(kind) {
+    const modal = new ModalBuilder().setCustomId(`rs:r:${kind}`).setTitle(kind === 'reject' ? 'Reject payment' : 'Cancel order');
+    const input = new TextInputBuilder().setCustomId('reason').setLabel(kind === 'reject' ? 'Why is the payment rejected?' : 'Why is the order cancelled?')
+      .setRequired(true).setStyle(TextInputStyle.Paragraph).setMinLength(5).setMaxLength(300);
+    modal.addComponents(new ActionRowBuilder().addComponents(input));
+    return modal;
   }
 
   function paymentMessage(method, file) {
@@ -98,5 +173,5 @@ export function createUi(djs) {
     return payload;
   }
 
-  return { panelMessage, orderModal, ticketMessage, paymentMessage, statusText };
+  return { panelMessage, orderModal, ticketMessage, paymentMessage, statusText, confirmMessage, paymentPicker, reasonModal, nextStep };
 }

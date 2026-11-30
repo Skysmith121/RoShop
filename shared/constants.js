@@ -6,6 +6,14 @@ export const TICKET_STATUS = Object.freeze({
   VERIFYING_PAYMENT: 'Verifying Payment',
   PROCESSING_ORDER: 'Processing Order',
   CLOSED: 'Closed',
+  // The order workflow. Each is a distinct stage; none implies another (a screenshot is not a payment, and a
+  // verified payment is not a delivery). OPEN, VERIFYING_PAYMENT and PROCESSING_ORDER are kept only so tickets that were
+  // created before this workflow can still be read; they are mapped onto the stages below when a ticket is rebuilt.
+  ORDER_SUBMITTED: 'Order Submitted',
+  PROOF_SUBMITTED: 'Payment Proof Submitted',
+  UNDER_REVIEW: 'Payment Under Review',
+  AWAITING_FULFILLMENT: 'Awaiting Fulfillment',
+  FULFILLING: 'Fulfillment In Progress',
 });
 
 export const OUTCOME = Object.freeze({ SUCCESSFUL: 'successful', FAILED: 'failed' });

@@ -9,6 +9,7 @@ import { createInteractionHandler } from './discord/interactions.js';
 import { createTicketService } from './discord/tickets.js';
 import { createUi } from './discord/ui.js';
 import { createWebhookService } from './discord/webhooks.js';
+import { createRobloxClient } from './roblox.js';
 import { createQueueWorker } from './queueWorker.js';
 import { createRuntime } from './runtime.js';
 import { createBotServer } from './server.js';
@@ -18,13 +19,13 @@ const sleepDefault = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const SWEEP_MS = 60_000; // retry unresolved transactions that have no attempt in flight
 const RESCAN_MS = 15 * 60_000; // re-read tickets from Discord
 
-export function createBotApp({ config, djs, client, logger, fetchImpl = globalThis.fetch, sleep = sleepDefault, timers, messageContent = true, background = true }) {
+export function createBotApp({ config, djs, client, logger, fetchImpl = globalThis.fetch, sleep = sleepDefault, timers, messageContent = true, background = true, roblox = null }) {
   const runtime = createRuntime();
   runtime.features.messageContent = messageContent;
   const ui = createUi(djs);
   const dashboard = createDashboardClient({ baseUrl: config.dashboardUrl, secret: config.botToDashboardSecret, fetchImpl, logger, sleep });
   const guilds = createGuildService({ client, djs, runtime, ui, logger, fetchImpl });
-  const tickets = createTicketService({ client, djs, runtime, dashboard, guilds, ui, logger, options: { allowOwnerSelfResolve: config.allowOwnerSelfResolve }, ...(timers ? { timers } : {}), fetchImpl });
+  const tickets = createTicketService({ client, djs, runtime, dashboard, guilds, ui, logger, roblox: roblox ?? createRobloxClient(), options: { allowOwnerSelfResolve: config.allowOwnerSelfResolve }, ...(timers ? { timers } : {}), fetchImpl });
   const authz = createRequesterAuthorizer({ client, dashboard, runtime, logger });
   const webhooks = createWebhookService({ client, djs, authz, logger });
   const snapshots = createSnapshotPublisher({ client, djs, guilds, dashboard, logger, ...(timers ? { timers } : {}) });

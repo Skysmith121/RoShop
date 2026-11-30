@@ -7,7 +7,18 @@ import { TICKET_STATUS } from '../../shared/constants.js';
 import { REFERENCE_ID_RE, SNOWFLAKE_RE, ITEM_ID_RE } from '../../shared/ids.js';
 import { normalizeIsoTimestamp } from '../../shared/validation.js';
 
-const STATUS_ORDER = [TICKET_STATUS.OPEN, TICKET_STATUS.AWAITING_PAYMENT, TICKET_STATUS.VERIFYING_PAYMENT, TICKET_STATUS.PROCESSING_ORDER, TICKET_STATUS.CLOSED];
+// The footer stores the INDEX, so new stages are only ever appended: tickets written by older versions stay readable.
+const STATUS_ORDER = [
+  TICKET_STATUS.OPEN, TICKET_STATUS.AWAITING_PAYMENT, TICKET_STATUS.VERIFYING_PAYMENT, TICKET_STATUS.PROCESSING_ORDER, TICKET_STATUS.CLOSED,
+  TICKET_STATUS.ORDER_SUBMITTED, TICKET_STATUS.PROOF_SUBMITTED, TICKET_STATUS.UNDER_REVIEW, TICKET_STATUS.AWAITING_FULFILLMENT, TICKET_STATUS.FULFILLING,
+];
+// Tickets created before the order workflow existed carry one of these; they mean the same thing as the stage on the right.
+const LEGACY_STATUS = {
+  [TICKET_STATUS.OPEN]: TICKET_STATUS.AWAITING_PAYMENT,
+  [TICKET_STATUS.VERIFYING_PAYMENT]: TICKET_STATUS.UNDER_REVIEW,
+  [TICKET_STATUS.PROCESSING_ORDER]: TICKET_STATUS.AWAITING_FULFILLMENT,
+};
+export const normalizeStatus = (status) => LEGACY_STATUS[status] ?? status;
 const OUTCOME_CODE = { successful: 's', failed: 'f' };
 const OUTCOME_FROM_CODE = { s: 'successful', f: 'failed' };
 
@@ -25,9 +36,22 @@ export function decodeTopic(topic) {
   return { customerId: parts.c, serviceId: parts.s, messageId: parts.m ?? null };
 }
 
-/** resolution: { referenceId, processedAt, outcome, ambiguous?, force? } or null */
-export function encodeFooter({ status, resolution = null }) {
+/** What the order workflow has recorded so far. Small enough to live in the control message footer. */
+export const emptyFlow = () => ({ methodId: null, methodMsgId: null, proofMessageId: null, usedProofIds: [], reviewerId: null, fulfillerId: null, rejections: 0 });
+const MAX_USED_PROOFS = 5;
+
+/** resolution: { referenceId, processedAt, outcome, ambiguous?, force? } or null; flow: see emptyFlow */
+export function encodeFooter({ status, resolution = null, flow = null }) {
   const parts = ['RoShop ticket', `st=${STATUS_ORDER.indexOf(status)}`];
+  if (flow) {
+    if (flow.methodId) parts.push(`pm=${flow.methodId}`);
+    if (flow.methodMsgId) parts.push(`pmm=${flow.methodMsgId}`);
+    if (flow.proofMessageId) parts.push(`pf=${flow.proofMessageId}`);
+    if (flow.usedProofIds?.length) parts.push(`pu=${flow.usedProofIds.slice(-MAX_USED_PROOFS).join(',')}`);
+    if (flow.reviewerId) parts.push(`rv=${flow.reviewerId}`);
+    if (flow.fulfillerId) parts.push(`fu=${flow.fulfillerId}`);
+    if (flow.rejections) parts.push(`rj=${Math.min(99, flow.rejections)}`);
+  }
   if (resolution) {
     parts.push(`ref=${resolution.referenceId}`, `at=${resolution.processedAt}`, `o=${OUTCOME_CODE[resolution.outcome]}`);
     if (resolution.ambiguous) parts.push('amb=1');
@@ -48,5 +72,14 @@ export function decodeFooter(text) {
     if (!REFERENCE_ID_RE.test(kv.ref) || !processedAt || !OUTCOME_FROM_CODE[kv.o]) return null;
     resolution = { referenceId: kv.ref, processedAt, outcome: OUTCOME_FROM_CODE[kv.o], ambiguous: kv.amb === '1', force: kv.f === '1', done: kv.done === '1' };
   }
-  return { status: STATUS_ORDER[idx], resolution };
+  const snow = (v) => (SNOWFLAKE_RE.test(v ?? '') ? v : null);
+  const flow = emptyFlow();
+  flow.methodId = ITEM_ID_RE.test(kv.pm ?? '') ? kv.pm : null;
+  flow.methodMsgId = snow(kv.pmm);
+  flow.proofMessageId = snow(kv.pf);
+  flow.usedProofIds = (kv.pu ?? '').split(',').filter((v) => SNOWFLAKE_RE.test(v)).slice(-MAX_USED_PROOFS);
+  flow.reviewerId = snow(kv.rv);
+  flow.fulfillerId = snow(kv.fu);
+  flow.rejections = Number.isInteger(Number(kv.rj)) ? Math.max(0, Math.min(99, Number(kv.rj))) : 0;
+  return { status: normalizeStatus(STATUS_ORDER[idx]), resolution, flow };
 }

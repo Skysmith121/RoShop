@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { intentsFor, messageContentEnabled } from '../bot/index.js';
+import { advance, placeConfirmedOrder, rejectPayment } from './helpers/orderSteps.js';
 import { CUSTOMER, OWNED_GUILD, OWNER, ROLE_OK, ROLE_TICKETS, STAFF, STRANGER, TICKETER, startFullStack } from './helpers/fullStack.js';
 
 async function withStack(fn, opts) {
@@ -14,11 +15,8 @@ const PUBLISHER = '600000000000000005';
 const ROLE_PUB = '900000000000000003';
 
 async function placeOrder(s, panel, userId = CUSTOMER) {
-  const d = s.discord;
-  await s.bot.onInteraction(d.interaction({ kind: 'button', userId, customId: 'rs:order:robux_plus', channelId: panel.channelId }));
-  await s.bot.onInteraction(d.interaction({ kind: 'modal', userId, customId: 'rs:modal:robux_plus', fields: ORDER }));
-  const ticket = [...s.bot.runtime.tickets.values()].find((t) => t.customerId === userId && t.status !== 'Closed');
-  return { ticket, channel: ticket && d.world.channels.get(ticket.channelId) };
+  const { ticket, channel } = await placeConfirmedOrder(s, { userId, fields: ORDER, channelId: panel.channelId });
+  return { ticket, channel };
 }
 const press = async (s, ticket, action, user) => {
   const i = s.discord.interaction({ kind: 'button', customId: `rs:t:${action}`, channelId: ticket.channelId, ...user });
@@ -42,15 +40,18 @@ const queueTask = async (s, type, payload) => {
 
 // ---------------------------------------------------------------- granular ticket and transaction permissions
 
-test('ticket staff can verify and reject payments but cannot resolve transactions or force decisions', () => withStack(async (s) => {
+test('ticket staff can review, verify, reject and start fulfillment but cannot resolve transactions or force decisions', () => withStack(async (s) => {
   const { panel } = await s.provision();
   const { ticket } = await placeOrder(s, panel);
-  await press(s, ticket, 'paid', { userId: CUSTOMER });
-  await press(s, ticket, 'unpaid', asTicketer);
-  assert.equal(ticket.status, 'Awaiting Payment', 'a ticket-staff role handles tickets');
-  await press(s, ticket, 'paid', { userId: CUSTOMER });
-  await press(s, ticket, 'verify', asTicketer);
-  assert.equal(ticket.status, 'Processing Order');
+  await advance(s, ticket, 'proof');
+  await press(s, ticket, 'review', asTicketer);
+  assert.equal(ticket.status, 'Payment Under Review', 'a ticket-staff role handles tickets');
+  await rejectPayment(s, ticket, asTicketer);
+  assert.equal(ticket.status, 'Awaiting Payment');
+  await advance(s, ticket, 'verified', { staff: asTicketer });
+  assert.equal(ticket.status, 'Awaiting Fulfillment');
+  await press(s, ticket, 'startful', asTicketer);
+  assert.equal(ticket.status, 'Fulfillment In Progress');
   for (const action of ['success', 'fail']) assert.match(s.discord.said(await press(s, ticket, action, asTicketer)), /not allowed/, action);
   assert.equal(s.fake.count('transactions'), 0, 'a ticket-staff role never resolves a transaction');
   await press(s, ticket, 'success', asStaff);
@@ -65,9 +66,10 @@ test('a role granted only transaction resolution can resolve but not handle the 
   assert.equal(access.status, 200, access.text);
   await s.drain(); // the sync carries the new grant to the bot
   const { ticket } = await placeOrder(s, panel);
-  await press(s, ticket, 'paid', { userId: CUSTOMER });
+  await advance(s, ticket, 'review');
   assert.match(s.discord.said(await press(s, ticket, 'verify', asFinance)), /not allowed/);
   await press(s, ticket, 'verify', asStaff);
+  await press(s, ticket, 'startful', asStaff);
   await press(s, ticket, 'success', asFinance);
   assert.equal(s.fake.count('transactions'), 1);
 }));
@@ -75,8 +77,7 @@ test('a role granted only transaction resolution can resolve but not handle the 
 test('resolving checks the CURRENT permission: a grant revoked in the dashboard stops it even before the bot cache updates', () => withStack(async (s) => {
   const { panel } = await s.provision();
   const { ticket } = await placeOrder(s, panel);
-  await press(s, ticket, 'paid', { userId: CUSTOMER });
-  await press(s, ticket, 'verify', asStaff);
+  await advance(s, ticket, 'fulfilling');
   await grant(s, ROLE_OK, []); // the owner revokes it; the bot has not been synced yet
   assert.ok(s.bot.runtime.shops.get(OWNED_GUILD).rbac.grants.some((g) => g.roleId === ROLE_OK), 'the bot cache is still stale');
   const i = await press(s, ticket, 'success', asStaff);
@@ -88,8 +89,7 @@ test('resolving checks the CURRENT permission: a grant revoked in the dashboard 
 test('if the dashboard cannot be reached, resolving fails closed and nothing changes', () => withStack(async (s) => {
   const { panel } = await s.provision();
   const { ticket } = await placeOrder(s, panel);
-  await press(s, ticket, 'paid', { userId: CUSTOMER });
-  await press(s, ticket, 'verify', asStaff);
+  await advance(s, ticket, 'fulfilling');
   s.setDown(true);
   const i = await press(s, ticket, 'success', asStaff);
   assert.match(s.discord.said(i), /Could not confirm your current permissions/);
@@ -105,60 +105,10 @@ test('if the dashboard cannot be reached, resolving fails closed and nothing cha
 
 const customerUploads = async (s, channel, n = 1) => channel.postAs(CUSTOMER, { attachmentCount: n });
 
-test('Payment Proof: only ticket staff can use it, and the answer is private to them', () => withStack(async (s) => {
-  const { panel } = await s.provision();
-  const { ticket, channel } = await placeOrder(s, panel);
-  const sentBefore = channel.sent.length;
-  const none = await press(s, ticket, 'proof', asTicketer);
-  assert.match(s.discord.said(none), /No payment proof attachment found in the last 200 messages\./);
-  assert.ok(none.calls.some(([k, p]) => k === 'deferReply' && p.flags === 64), 'ephemeral');
-  await customerUploads(s, channel);
-  const found = await press(s, ticket, 'proof', asTicketer);
-  assert.match(s.discord.said(found), /Payment proof attachment received\./);
-  assert.match(s.discord.said(found), /Payment has not been verified\./);
-  assert.equal(channel.sent.length, sentBefore, 'nothing is posted into the ticket');
-  for (const who of [{ userId: CUSTOMER }, { userId: STRANGER }, { userId: '600000000000000009', admin: true }]) {
-    assert.match(s.discord.said(await press(s, ticket, 'proof', who)), /not allowed/);
-  }
-}));
 
-test('Payment Proof: only the customer\'s own attachments count, and only metadata is read', () => withStack(async (s) => {
-  const { panel } = await s.provision();
-  const { ticket, channel } = await placeOrder(s, panel);
-  await channel.postAs(STAFF, { attachmentCount: 2 }); // a staff attachment is not payment proof
-  await channel.postAs(CUSTOMER, { content: 'hello, no attachment' });
-  assert.match(s.discord.said(await press(s, ticket, 'proof', asStaff)), /No payment proof attachment found/);
-  const m = await customerUploads(s, channel);
-  assert.match(s.discord.said(await press(s, ticket, 'proof', asStaff)), /Payment proof attachment received/);
-  assert.ok(m.attachments.size === 1);
-}));
 
-test('Payment Proof: scans the newest 200 messages and says so when the proof is older', () => withStack(async (s) => {
-  const { panel } = await s.provision();
-  const { ticket, channel } = await placeOrder(s, panel);
-  await customerUploads(s, channel);
-  for (let i = 0; i < 150; i += 1) await channel.postAs(CUSTOMER, { content: `m${i}` });
-  assert.match(s.discord.said(await press(s, ticket, 'proof', asStaff)), /Payment proof attachment received/, 'within 200');
-  for (let i = 0; i < 100; i += 1) await channel.postAs(CUSTOMER, { content: `n${i}` });
-  assert.match(s.discord.said(await press(s, ticket, 'proof', asStaff)), /No payment proof attachment found in the last 200 messages/);
-}));
 
-test('Payment Proof: reports honestly when the Message Content intent is not available', () => withStack(async (s) => {
-  const { panel } = await s.provision();
-  const { ticket } = await placeOrder(s, panel);
-  s.bot.runtime.features.messageContent = false;
-  assert.match(s.discord.said(await press(s, ticket, 'proof', asStaff)), /Message Content intent is not enabled/);
-}));
 
-test('Payment Proof: not offered once the order is being processed', () => withStack(async (s) => {
-  const { panel } = await s.provision();
-  const { ticket } = await placeOrder(s, panel);
-  await press(s, ticket, 'paid', { userId: CUSTOMER });
-  await press(s, ticket, 'verify', asStaff);
-  assert.match(s.discord.said(await press(s, ticket, 'proof', asStaff)), /no longer available/);
-}));
-
-// ---------------------------------------------------------------- queue: execution-time authorisation and strict payloads
 
 test('a queued panel publish is re-authorised when it RUNS: ticket staff and strangers are refused, a granted role is not', () => withStack(async (s) => {
   const { shopChannel } = await s.provision();
@@ -430,8 +380,7 @@ test('the bot publishes channel and role names for the dashboard pickers and kee
 test('the sweeper retries a pending transaction whose retry timer was lost', () => withStack(async (s) => {
   const { panel } = await s.provision();
   const { ticket, channel } = await placeOrder(s, panel);
-  await press(s, ticket, 'paid', { userId: CUSTOMER });
-  await press(s, ticket, 'verify', asStaff);
+  await advance(s, ticket, 'fulfilling');
   s.setTransactionsDown(true);
   await press(s, ticket, 'success', asStaff);
   assert.ok(ticket.resolution && !ticket.resolution.done);

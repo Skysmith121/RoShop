@@ -10,9 +10,11 @@ export function createRuntime({ now = () => Date.now() } = {}) {
   const cooldowns = new Map(); // `${guildId}:${userId}` -> timestamp
   const seen = new Map(); // interaction id -> expiry
   const missing = new Map(); // guildId -> time of last failed config fetch
+  const drafts = new Map(); // draftId -> an order waiting for the customer to confirm the Roblox account (never persisted)
+  const submitting = new Set(); // `${guildId}:${userId}` with an order submission or lookup running right now
 
   return {
-    discord, shops, tickets, missing, features,
+    discord, shops, tickets, missing, features, drafts, submitting,
     setDiscordState(state, error) {
       discord.state = state;
       discord.connected = state === 'ready';

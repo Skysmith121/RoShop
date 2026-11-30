@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CUSTOMER, OWNED_GUILD, OWNER, ROLE_OK, ROLE_TICKETS, STAFF, STRANGER, TICKETER, startFullStack } from './helpers/fullStack.js';
-import { decodeFooter, decodeTopic } from '../bot/discord/ticketState.js';
+import { decodeFooter, decodeTopic, emptyFlow } from '../bot/discord/ticketState.js';
 import { newReferenceId } from '../shared/ids.js';
+import { advance, cancelOrder, placeConfirmedOrder } from './helpers/orderSteps.js';
 
 async function withStack(fn) {
   const s = await startFullStack();
@@ -10,15 +11,10 @@ async function withStack(fn) {
 }
 const ORDER = { roblox_username: 'Kuya_Jun', display_name: 'Jun', amount: '1,000', price: '350', remarks: 'thanks!' };
 
-/** Customer presses the order button and submits the modal. Returns the ticket channel. */
+/** Customer presses the order button, submits the details and confirms the Roblox account. Returns the ticket channel. */
 async function placeOrder(s, panel, { userId = CUSTOMER, fields = ORDER, service = 'robux_plus' } = {}) {
-  const d = s.discord;
-  const click = d.interaction({ kind: 'button', userId, customId: `rs:order:${service}`, channelId: panel.channelId });
-  await s.bot.onInteraction(click);
-  const submit = d.interaction({ kind: 'modal', userId, customId: `rs:modal:${service}`, fields });
-  await s.bot.onInteraction(submit);
-  const ticket = [...s.bot.runtime.tickets.values()].find((t) => t.customerId === userId && t.status !== 'Closed');
-  return { click, submit, ticket, channel: ticket && d.world.channels.get(ticket.channelId) };
+  const { ticket, channel, submit, confirm } = await placeConfirmedOrder(s, { userId, fields, service, channelId: panel.channelId });
+  return { submit, confirm, ticket, channel };
 }
 const press = async (s, ticket, action, user) => {
   const i = s.discord.interaction({ kind: 'button', customId: `rs:t:${action}`, channelId: ticket.channelId, ...user });
@@ -183,9 +179,9 @@ test('ordering: modal, validation, ticket with private permissions, payment inst
   await s.bot.onInteraction(unknown);
   assert.match(d.said(unknown), /not available/);
 
-  const { ticket, channel, submit } = await placeOrder(s, panel);
+  const { ticket, channel, confirm } = await placeOrder(s, panel);
   assert.ok(ticket && channel);
-  assert.match(d.said(submit), new RegExp(`<#${channel.id}>`));
+  assert.match(d.said(confirm), new RegExp(`<#${channel.id}>`));
   // private channel: @everyone denied, customer + staff role + bot allowed
   const o = channel.overwrites;
   assert.ok(o.some((x) => x.id === OWNED_GUILD && x.deny.includes(1024n)));
@@ -196,12 +192,15 @@ test('ordering: modal, validation, ticket with private permissions, payment inst
   assert.equal(channel.parentId, (await s.db.getShop(OWNED_GUILD)).config.ticket.categoryId);
   // topic points at the control message; state is readable from the footer
   assert.deepEqual(decodeTopic(channel.topic), { customerId: CUSTOMER, serviceId: 'robux_plus', messageId: ticket.messageId });
-  assert.deepEqual(footerOf(s, ticket), { status: 'Awaiting Payment', resolution: null });
+  assert.deepEqual(footerOf(s, ticket), { status: 'Awaiting Payment', resolution: null, flow: emptyFlow() });
   const control = controlOf(s, ticket);
-  assert.deepEqual(control.embeds[0].fields.slice(0, 5).map((f) => [f.name, f.value]), [['Roblox Username', 'Kuya_Jun'], ['Display Name', 'Jun'], ['Amount of Robux', '1000'], ['Price', '350'], ['Additional Remarks', 'thanks!']]);
-  assert.deepEqual(control.components[0].components.map((c) => c.custom_id), ['rs:t:paid', 'rs:t:fail', 'rs:t:proof']);
+  assert.match(control.embeds[0].fields[0].value, /Kuya_Jun/); // the Roblox account the customer confirmed
+  assert.deepEqual(control.embeds[0].fields.slice(1, 6).map((f) => [f.name, f.value]), [['Roblox Username', 'Kuya_Jun'], ['Display Name', 'Jun'], ['Amount of Robux', '1000'], ['Price', '350'], ['Additional Remarks', 'thanks!']]);
+  assert.deepEqual(control.components[0].components.map((c) => c.custom_id), ['rs:t:pay', 'rs:t:fail']);
   assert.deepEqual(control.allowedMentions, { parse: [] });
-  const pay = channel.sent[1];
+  assert.equal(channel.sent.filter((m) => /^Pay via/.test(m.embeds?.[0]?.title ?? '')).length, 0, 'no payment method is shown before the customer chooses one');
+  await advance(s, ticket, 'method');
+  const pay = channel.sent.find((m) => m.embeds?.[0]?.title === 'Pay via GCash');
   assert.match(pay.embeds[0].description, /0917/);
   assert.equal(pay.attachments.size, 1); // the QR is re-attached fresh from the private channel
   assert.match(pay.embeds[0].image.url, /^attachment:\/\/qr\./);
@@ -220,9 +219,9 @@ test('ordering: a failure while building the ticket cleans up the channel', () =
   const d = s.discord;
   const orig = d.guild.channels.create;
   d.guild.channels.create = async (opts) => { const c = await orig(opts); c.send = async () => { throw new Error('boom'); }; return c; };
-  const { submit } = await placeOrder(s, panel);
+  const { confirm } = await placeOrder(s, panel);
   d.guild.channels.create = orig;
-  assert.match(d.said(submit), /could not be created/);
+  assert.match(d.said(confirm), /could not be created/);
   assert.equal(s.bot.runtime.tickets.size, 0);
   assert.equal(d.world.deleted.length, 1);
 }));
@@ -244,20 +243,19 @@ test('full lifecycle: payment, verification, success is stored once and the tick
 
   // authorization at every step
   assert.match(s.discord.said(await press(s, ticket, 'verify', { userId: STRANGER })), /not allowed/);
-  assert.match(s.discord.said(await press(s, ticket, 'paid', { userId: STRANGER })), /Only the customer/);
+  assert.match(s.discord.said(await press(s, ticket, 'pay', { userId: STRANGER })), /Only the customer/);
   assert.match(s.discord.said(await press(s, ticket, 'success', asCustomer)), /not allowed/);
   assert.match(s.discord.said(await press(s, ticket, 'fail', asCustomer)), /not allowed/);
   assert.equal(ticket.status, 'Awaiting Payment');
 
-  await press(s, ticket, 'paid', asCustomer);
-  assert.equal(footerOf(s, ticket).status, 'Verifying Payment');
-  assert.deepEqual(controlOf(s, ticket).components[0].components.map((c) => c.custom_id), ['rs:t:verify', 'rs:t:unpaid', 'rs:t:fail', 'rs:t:proof']);
-  assert.match(s.discord.said(await press(s, ticket, 'success', asStaff)), /Verify the payment first/);
-  await press(s, ticket, 'unpaid', asStaff);
-  assert.equal(ticket.status, 'Awaiting Payment');
-  await press(s, ticket, 'paid', asCustomer);
+  await advance(s, ticket, 'review');
+  assert.equal(footerOf(s, ticket).status, 'Payment Under Review');
+  assert.deepEqual(controlOf(s, ticket).components[0].components.map((c) => c.custom_id), ['rs:t:verify', 'rs:t:reject', 'rs:t:fail']);
+  assert.match(s.discord.said(await press(s, ticket, 'success', asStaff)), /Start fulfillment first/);
   await press(s, ticket, 'verify', asStaff);
-  assert.equal(footerOf(s, ticket).status, 'Processing Order');
+  assert.equal(footerOf(s, ticket).status, 'Awaiting Fulfillment');
+  await press(s, ticket, 'startful', asStaff);
+  assert.equal(footerOf(s, ticket).status, 'Fulfillment In Progress');
   assert.equal(s.fake.count('transactions'), 0); // nothing recorded before resolution
 
   await press(s, ticket, 'success', asStaff);
@@ -286,7 +284,7 @@ test('full lifecycle: payment, verification, success is stored once and the tick
 test('failed outcome can be chosen at any stage; double clicks record one transaction', () => withStack(async (s) => {
   const { panel } = await s.provision();
   const { ticket } = await placeOrder(s, panel);
-  const [a, b] = await Promise.all([press(s, ticket, 'fail', asStaff), press(s, ticket, 'fail', asStaff)]);
+  const [a, b] = await Promise.all([cancelOrder(s, ticket, asStaff), cancelOrder(s, ticket, asStaff)]);
   assert.ok(a && b);
   assert.equal(s.fake.count('transactions'), 1);
   assert.equal(s.fake.db.prepare('SELECT outcome FROM transactions').get().outcome, 'failed');
@@ -304,15 +302,14 @@ test('customers (even with a staff role) cannot resolve their own order; owner c
   assert.match(s.discord.said(admin), /not allowed/);
   assert.equal(s.fake.count('transactions'), 0);
   // a different staff member (granted resolution) can
-  await press(s, ticket, 'fail', asStaff);
+  await cancelOrder(s, ticket, asStaff);
   assert.equal(s.fake.count('transactions'), 1);
 }));
 
 test('dashboard unreachable: Resolution Pending, retries with the same ID, closes only after it is stored', () => withStack(async (s) => {
   const { panel } = await s.provision();
   const { ticket, channel } = await placeOrder(s, panel);
-  await press(s, ticket, 'paid', asCustomer);
-  await press(s, ticket, 'verify', asStaff);
+  await advance(s, ticket, 'fulfilling');
   s.setTransactionsDown(true);
   await press(s, ticket, 'success', asStaff);
   const pending = footerOf(s, ticket);
@@ -333,8 +330,7 @@ test('dashboard unreachable: Resolution Pending, retries with the same ID, close
 test('restart while pending: a new bot rebuilds the ticket from Discord and finishes the same transaction', () => withStack(async (s) => {
   const { panel } = await s.provision();
   const { ticket, channel } = await placeOrder(s, panel);
-  await press(s, ticket, 'paid', asCustomer);
-  await press(s, ticket, 'verify', asStaff);
+  await advance(s, ticket, 'fulfilling');
   s.setTransactionsDown(true);
   await press(s, ticket, 'success', asStaff);
   const savedId = footerOf(s, ticket).resolution.referenceId;
@@ -352,18 +348,19 @@ test('restart while pending: a new bot rebuilds the ticket from Discord and fini
 test('restart mid-order: status and buttons are restored from the ticket', () => withStack(async (s) => {
   const { panel } = await s.provision();
   const { ticket } = await placeOrder(s, panel);
-  await press(s, ticket, 'paid', asCustomer);
+  await advance(s, ticket, 'review');
   const { bot } = await s.restartBot();
   await bot.afterReady();
   const recovered = bot.runtime.tickets.get(ticket.channelId);
-  assert.equal(recovered.status, 'Verifying Payment');
+  assert.equal(recovered.status, 'Payment Under Review');
   assert.equal(recovered.customerId, CUSTOMER);
-  assert.equal(recovered.embedBase.fields.length, 5);
-  assert.equal(recovered.embedBase.fields[0].value, 'Kuya_Jun');
+  assert.equal(recovered.embedBase.fields.length, 6); // the confirmed Roblox account + the five order fields
+  assert.match(recovered.embedBase.fields[0].value, /Kuya_Jun/);
+  assert.equal(recovered.embedBase.fields[1].value, 'Kuya_Jun');
   // the recovered ticket keeps working
   const i = s.discord.interaction({ kind: 'button', customId: 'rs:t:verify', channelId: ticket.channelId, ...asStaff });
   await bot.onInteraction(i);
-  assert.equal(footerOf(s, ticket).status, 'Processing Order');
+  assert.equal(footerOf(s, ticket).status, 'Awaiting Fulfillment');
   assert.equal(controlOf(s, ticket).embeds[0].fields.filter((f) => f.name.endsWith('Status')).length, 1); // no duplicated system fields after re-render
   // and the open-ticket limit still holds after a restart
   const again = s.discord.interaction({ kind: 'button', userId: CUSTOMER, customId: 'rs:order:robux_plus' });

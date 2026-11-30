@@ -1,20 +1,30 @@
 // Orders, tickets, payment steps, resolution wiring and the QR command.
 import { TICKET_STATUS } from '../../shared/constants.js';
-import { randomBase32 } from '../../shared/ids.js';
+import { ITEM_ID_RE, randomBase32 } from '../../shared/ids.js';
+import { createKeyedQueue } from '../orderQueue.js';
 import { validateOrder } from '../../shared/validation.js';
 import { OVERWRITE } from './guilds.js';
 import { actorScopes, canActAsStaff, isCustomer } from './permissions.js';
 import { createResolutionManager } from './resolution.js';
-import { decodeFooter, decodeTopic, encodeTopic } from './ticketState.js';
+import { decodeFooter, decodeTopic, emptyFlow, encodeTopic } from './ticketState.js';
 import { SYSTEM_FIELD } from './ui.js';
 
 const MAX_QR_UPLOAD = 5 * 1024 * 1024;
 const QR_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 const PROOF_SCAN_PAGES = 2; // 2 x 100 messages
+const DRAFT_TTL_MS = 15 * 60_000; // how long a customer has to confirm the Roblox account
+const DONE_DRAFT_TTL_MS = 10 * 60_000; // a submitted confirmation is remembered briefly so a repeated click is answered, not re-run
 // Which permission each staff button needs. The server owner holds all of them; a ticket-staff role only tickets.manage.
-const ACTION_SCOPE = { verify: 'tickets.manage', unpaid: 'tickets.manage', proof: 'tickets.manage', success: 'transactions.resolve', fail: 'transactions.resolve', force: 'transactions.resolve', already: 'transactions.resolve' };
+// Reviewing, verifying and rejecting payments, and starting fulfillment, are ticket handling. Completing or cancelling an
+// order writes the permanent transaction record, so it keeps the stricter `transactions.resolve` it always had.
+const ACTION_SCOPE = { review: 'tickets.manage', verify: 'tickets.manage', reject: 'tickets.manage', startful: 'tickets.manage', success: 'transactions.resolve', fail: 'transactions.resolve', force: 'transactions.resolve', already: 'transactions.resolve' };
+const CUSTOMER_ACTIONS = new Set(['pay', 'submitproof']);
+const LEGACY_ACTIONS = new Set(['paid', 'unpaid', 'proof']); // buttons from tickets created before this workflow
 
-export function createTicketService({ client, djs, runtime, dashboard, guilds, ui, logger, options = {}, timers = { setTimeout, clearTimeout }, fetchImpl = globalThis.fetch }) {
+/** A reason the order was refused that is safe to show to the customer. */
+class OrderRefused extends Error {}
+
+export function createTicketService({ client, djs, runtime, dashboard, guilds, ui, logger, roblox, queue = createKeyedQueue(), options = {}, timers = { setTimeout, clearTimeout }, fetchImpl = globalThis.fetch }) {
   const { MessageFlags, PermissionFlagsBits: P, ChannelType: T } = djs;
   const EPHEMERAL = MessageFlags.Ephemeral;
   const allowOwnerSelfResolve = options.allowOwnerSelfResolve === true;
@@ -96,7 +106,7 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
 
   const resolution = createResolutionManager({ backend: { record: (p) => dashboard.recordTransaction(p) }, store, closer, logger, timers });
 
-  // ------------------------------------------------------------------ ordering
+  // ------------------------------------------------------------------ small helpers for the order workflow
   /** A short, safe hint about why a Discord call failed, shown only to the person who pressed the button. */
   const reasonOf = (e) => {
     if (e?.code === 50013 || e?.code === 50001) return ' (the bot is missing a permission in this server)';
@@ -106,6 +116,30 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
     return e?.name && e.name !== 'Error' ? ` (${e.name})` : '';
   };
 
+  const channelOf = async (ticket) => client.channels?.cache?.get(ticket.channelId) ?? (await client.channels.fetch(ticket.channelId));
+  const linkToMessage = (ticket, messageId) => `https://discord.com/channels/${ticket.guildId}/${ticket.channelId}/${messageId}`;
+
+  /** One line of order history in the ticket itself (who did what, when). Best effort: never blocks a transition. */
+  async function logEvent(ticket, text) {
+    try {
+      const channel = await channelOf(ticket);
+      await channel.send({ content: `🕒 <t:${Math.floor(Date.now() / 1000)}:f> · ${text}`.slice(0, 1900), allowedMentions: noMentions });
+    } catch (e) { logger.warn('could not write order history', { error: e }); }
+  }
+
+  /** A visible message that pings the customer and/or the staff roles. `text` is built by this file, never raw user input. */
+  async function notify(ticket, text, { customer = false, staff = false } = {}) {
+    try {
+      const channel = await channelOf(ticket);
+      const config = runtime.shops.get(ticket.guildId);
+      const guild = client.guilds.cache.get(ticket.guildId);
+      const roles = staff ? (config?.ticket?.staffRoleIds ?? []).filter((id) => guild?.roles?.cache?.has(id)) : [];
+      const pings = [customer ? `<@${ticket.customerId}>` : '', ...roles.map((id) => `<@&${id}>`)].filter(Boolean).join(' ');
+      await channel.send({ content: `${pings} ${text}`.trim().slice(0, 1900), allowedMentions: { users: customer ? [ticket.customerId] : [], roles } });
+    } catch (e) { logger.warn('could not post a ticket notice', { error: e }); }
+  }
+
+  // ------------------------------------------------------------------ ordering: details -> Roblox lookup -> confirmation -> ticket
   async function startOrder(interaction, serviceId) {
     const config = await shopConfig(interaction.guildId);
     const service = config?.services.find((s) => s.id === serviceId && s.enabled);
@@ -114,6 +148,39 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
     if (open.length >= config.ticket.maxOpenPerUser) return say(interaction, `You already have an open order: <#${open[0].channelId}>. Please finish or cancel it first.`);
     if (runtime.cooldown(interaction.guildId, interaction.user.id)) return say(interaction, 'Please wait a few seconds before starting another order.');
     return interaction.showModal(ui.orderModal(service));
+  }
+
+  const draftKey = (guildId, userId) => `${guildId}:${userId}`;
+  function sweepDrafts() {
+    const t = Date.now();
+    for (const [id, d] of runtime.drafts) {
+      if (d.state === 'creating' || d.state === 'looking_up') continue;
+      if (t - d.createdAt > (d.state === 'done' ? DONE_DRAFT_TTL_MS : DRAFT_TTL_MS)) runtime.drafts.delete(id);
+    }
+  }
+
+  /** Look the Roblox account up and show the customer the result. The order itself is not created here. */
+  async function presentLookup(interaction, draft, service) {
+    const field = service.fields.find((f) => f.type === 'roblox_username');
+    if (!field) { // a service without a Roblox username has nothing to look up; the customer still confirms the details
+      draft.state = 'ready';
+      return interaction.editReply(ui.confirmMessage({ draftId: draft.id, service, order: draft.order, profile: null, state: 'ready' }));
+    }
+    const username = draft.order.values.find((v) => v.id === field.id)?.value ?? '';
+    draft.state = 'looking_up';
+    let result;
+    try { result = await roblox.lookup(username); } catch (e) { logger.warn('roblox lookup threw', { error: e }); result = { status: 'unavailable' }; }
+    if (result.status === 'invalid' || result.status === 'not_found') {
+      runtime.drafts.delete(draft.id);
+      return interaction.editReply({ content: `No Roblox account named "${username}" was found. Check the spelling, then press the order button again. Nothing was ordered.`, embeds: [], components: [] });
+    }
+    if (result.status !== 'found') {
+      draft.state = 'lookup_failed';
+      return interaction.editReply(ui.confirmMessage({ draftId: draft.id, service, order: draft.order, state: 'lookup_failed', note: 'Roblox could not be reached to check this account, so your order has NOT been placed. Press Try Again in a moment.' }));
+    }
+    draft.profile = result.profile;
+    draft.state = 'ready';
+    return interaction.editReply(ui.confirmMessage({ draftId: draft.id, service, order: draft.order, profile: result.profile, state: 'ready' }));
   }
 
   async function submitOrder(interaction) {
@@ -130,17 +197,49 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
     if (!order.ok) return say(interaction, `Your order has some problems:\n${Object.values(order.errors).map((m) => `• ${m}`).join('\n')}\nPlease press the order button again and fix them.`);
 
     const customerId = interaction.user.id;
-    if (runtime.openTicketsOf(interaction.guildId, customerId).length >= config.ticket.maxOpenPerUser) return say(interaction, 'You already have an open order.');
-    await interaction.deferReply({ flags: EPHEMERAL });
+    const key = draftKey(interaction.guildId, customerId);
+    const open = runtime.openTicketsOf(interaction.guildId, customerId);
+    if (open.length >= config.ticket.maxOpenPerUser) return say(interaction, `You already have an open order: <#${open[0].channelId}>.`);
+    if (runtime.submitting.has(key) || [...runtime.drafts.values()].some((d) => d.guildId === interaction.guildId && d.userId === customerId && ['creating', 'looking_up'].includes(d.state))) {
+      return say(interaction, 'Your order is already being processed. Please wait for it to finish.');
+    }
+    runtime.submitting.add(key); // synchronous: a second submission from the same customer now loses
+    try {
+      await interaction.deferReply({ flags: EPHEMERAL });
+      sweepDrafts();
+      for (const [id, d] of runtime.drafts) if (d.guildId === interaction.guildId && d.userId === customerId) runtime.drafts.delete(id); // an older unconfirmed order is replaced
+      const draft = { id: randomBase32(10).toLowerCase(), guildId: interaction.guildId, userId: customerId, serviceId, order, profile: null, state: 'new', createdAt: Date.now(), channelId: null };
+      runtime.drafts.set(draft.id, draft);
+      return await presentLookup(interaction, draft, service);
+    } catch (e) {
+      logger.error('order submission failed', { error: e });
+      return say(interaction, 'Sorry, your order could not be processed. Nothing was ordered. Please try again in a moment.');
+    } finally {
+      runtime.submitting.delete(key);
+    }
+  }
 
-    const guild = interaction.guild;
+  /** Create the private ticket. Runs inside the per-server queue, so simultaneous orders are handled one after another. */
+  async function createTicket({ guild, draft }) {
+    const config = await shopConfig(guild.id);
+    const service = config?.services.find((s) => s.id === draft.serviceId && s.enabled);
+    if (!service) throw new OrderRefused('This service is not available right now. Nothing was ordered.');
+    const open = runtime.openTicketsOf(guild.id, draft.userId);
+    if (open.length >= config.ticket.maxOpenPerUser) throw new OrderRefused(`You already have an open order: <#${open[0].channelId}>.`);
+
+    const customerId = draft.userId;
+    const { profile } = draft;
     let channel;
     const ticket = {
-      guildId: interaction.guildId, channelId: null, customerId, serviceId, messageId: null, status: TICKET_STATUS.OPEN, resolution: null, notice: null,
+      guildId: guild.id, channelId: null, customerId, serviceId: draft.serviceId, messageId: null, status: TICKET_STATUS.ORDER_SUBMITTED, resolution: null, notice: null, flow: emptyFlow(),
       embedBase: {
         title: `Order · ${service.name}`.slice(0, 256),
         description: `Customer: <@${customerId}>`,
-        fields: order.values.map((v) => ({ name: v.label.slice(0, 256), value: (v.value || '—').slice(0, 1024), inline: true })),
+        thumbnailUrl: profile?.avatarUrl ?? null,
+        fields: [
+          ...(profile ? [{ name: 'Confirmed Roblox Account', value: `[${profile.name}](${profile.profileUrl}) · ID ${profile.id}`.slice(0, 1024), inline: false }] : []),
+          ...draft.order.values.map((v) => ({ name: v.label.slice(0, 256), value: (v.value || '—').slice(0, 1024), inline: true })),
+        ],
       },
     };
     try {
@@ -149,7 +248,7 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
       const botId = client.user.id;
       channel = await guild.channels.create({
         name: `order-${randomBase32(5).toLowerCase()}`, type: T.GuildText, ...(parent ? { parent } : {}),
-        topic: encodeTopic({ customerId, serviceId }), reason: 'RoShop order',
+        topic: encodeTopic({ customerId, serviceId: draft.serviceId }), reason: 'RoShop order',
         permissionOverwrites: [
           { id: guild.id, type: OVERWRITE.role, deny: [P.ViewChannel] },
           { id: botId, type: OVERWRITE.member, allow: [P.ViewChannel, P.SendMessages, P.EmbedLinks, P.AttachFiles, P.ReadMessageHistory, P.ManageChannels] },
@@ -165,34 +264,73 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
         mentions: { text: `<@${customerId}> ${staffPing}`.trim(), allowed: { users: [customerId], roles: staffRoles } },
       }));
       ticket.messageId = control.id;
-
-      const methods = config.paymentMethods.filter((m) => m.enabled);
-      for (const method of methods) {
-        const file = method.qr ? await guilds.fetchQrFile(guild, method.qr) : null;
-        await channel.send(ui.paymentMessage(method, file));
-      }
-      if (methods.length === 0) ticket.notice = 'No payment method is set up yet. Please wait for the seller.';
+      // No payment method is assumed or shown here: the customer chooses one from the shop's current list next.
+      if (config.paymentMethods.filter((m) => m.enabled).length === 0) ticket.notice = 'No payment method is set up yet. Please wait for the seller.';
       ticket.status = TICKET_STATUS.AWAITING_PAYMENT;
       await control.edit(ui.ticketMessage(ticket));
-      await channel.setTopic(encodeTopic({ customerId, serviceId, messageId: control.id })).catch((e) => logger.warn('could not save control message id', { error: e }));
+      await channel.setTopic(encodeTopic({ customerId, serviceId: draft.serviceId, messageId: control.id })).catch((e) => logger.warn('could not save control message id', { error: e }));
+      await logEvent(ticket, `Order submitted by <@${customerId}>${profile ? ` for Roblox account **${profile.name}** (ID ${profile.id}), confirmed by the customer` : ''}. Status: ${TICKET_STATUS.AWAITING_PAYMENT}.`);
     } catch (e) {
       logger.error('ticket creation failed', { error: e });
       if (ticket.channelId) runtime.tickets.delete(ticket.channelId);
       if (channel) await channel.delete('RoShop: ticket creation failed').catch(() => {});
-      return say(interaction, `Sorry, your ticket could not be created. Please try again in a moment.${reasonOf(e)}`);
+      throw e;
     }
     // Best effort, single attempt: a notification problem never affects the order.
-    Promise.resolve(dashboard.sendEvent?.({ type: 'order_created', guildId: interaction.guildId, serviceId, channelId: channel.id })).catch(() => {});
-    return interaction.editReply({ content: `Your order ticket is ready: <#${channel.id}>` });
+    Promise.resolve(dashboard.sendEvent?.({ type: 'order_created', guildId: guild.id, serviceId: draft.serviceId, channelId: channel.id })).catch(() => {});
+    return channel;
   }
 
-  // ------------------------------------------------------------------ ticket buttons
-  const TRANSITIONS = {
-    paid: { who: 'customer', from: [TICKET_STATUS.AWAITING_PAYMENT], to: TICKET_STATUS.VERIFYING_PAYMENT },
-    verify: { who: 'staff', from: [TICKET_STATUS.AWAITING_PAYMENT, TICKET_STATUS.VERIFYING_PAYMENT], to: TICKET_STATUS.PROCESSING_ORDER },
-    unpaid: { who: 'staff', from: [TICKET_STATUS.VERIFYING_PAYMENT], to: TICKET_STATUS.AWAITING_PAYMENT },
-  };
+  /** The customer's answer to the confirmation card: rs:c:(ok|no|retry):<draftId> */
+  async function draftButton(interaction, action, draftId) {
+    sweepDrafts();
+    const draft = runtime.drafts.get(draftId);
+    if (!draft || draft.guildId !== interaction.guildId) return say(interaction, 'This confirmation has expired. Press the order button to start again. Nothing was ordered.');
+    if (draft.userId !== interaction.user.id) return say(interaction, 'This confirmation belongs to someone else.');
+    if (draft.state === 'done') return say(interaction, `Your order was already submitted: <#${draft.channelId}>.`);
+    if (draft.state === 'creating' || draft.state === 'looking_up') return say(interaction, 'This is already being processed. Please wait a moment.');
+    const config = await shopConfig(interaction.guildId);
+    const service = config?.services.find((s) => s.id === draft.serviceId && s.enabled);
 
+    if (action === 'no') {
+      runtime.drafts.delete(draft.id);
+      await interaction.deferUpdate();
+      return interaction.editReply({ content: 'Order cancelled. Nothing was ordered. Press the order button to start again.', embeds: [], components: [] });
+    }
+    if (!service) { runtime.drafts.delete(draft.id); await interaction.deferUpdate(); return interaction.editReply({ content: 'This service is not available right now. Nothing was ordered.', embeds: [], components: [] }); }
+
+    if (action === 'retry') {
+      if (draft.state !== 'lookup_failed') return say(interaction, 'That step is no longer available.');
+      draft.state = 'looking_up'; // claimed synchronously
+      await interaction.deferUpdate();
+      try { return await presentLookup(interaction, draft, service); } catch (e) {
+        logger.error('roblox lookup retry failed', { error: e });
+        draft.state = 'lookup_failed';
+        return say(interaction, 'Could not check the Roblox account. Nothing was ordered. Please try again.');
+      }
+    }
+
+    // action === 'ok': the customer has seen the account and the order, and submits it.
+    if (draft.state === 'creating' || draft.state === 'looking_up') return say(interaction, 'This is already being processed. Please wait a moment.'); // a second click that passed the checks above while the first was running
+    if (draft.state === 'done') return say(interaction, `Your order was already submitted: <#${draft.channelId}>.`);
+    if (draft.state !== 'ready') return say(interaction, 'That step is no longer available.');
+    draft.state = 'creating'; // claimed synchronously: a double click, or a second tab, finds the order already being created
+    await interaction.deferUpdate();
+    try {
+      const waiting = queue.waiting(interaction.guildId);
+      if (waiting > 0) await interaction.editReply({ content: `Many orders are being placed right now. Yours is in line (${waiting} ahead). Please wait…`, embeds: [], components: [] }).catch(() => {});
+      const channel = await queue.run(interaction.guildId, () => createTicket({ guild: interaction.guild, draft }));
+      draft.state = 'done';
+      draft.channelId = channel.id;
+      return await interaction.editReply({ content: `Your order was submitted: <#${channel.id}>\nNext: choose how you will pay in that channel.`, embeds: [], components: [] });
+    } catch (e) {
+      if (e instanceof OrderRefused) { runtime.drafts.delete(draft.id); return interaction.editReply({ content: e.message, embeds: [], components: [] }); }
+      draft.state = 'ready'; // nothing was created (the channel is cleaned up), so Confirm can safely be pressed again
+      return interaction.editReply({ ...ui.confirmMessage({ draftId: draft.id, service, order: draft.order, profile: draft.profile, state: 'ready' }), content: `Sorry, your order could not be created. Nothing was ordered; you can press Confirm again.${reasonOf(e)}` });
+    }
+  }
+
+  // ------------------------------------------------------------------ payment: method -> proof -> staff review
   /** The CURRENT shop config straight from the dashboard (never the cache). null when it cannot be confirmed. */
   async function liveConfig(guildId) {
     try {
@@ -205,69 +343,199 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
     }
   }
 
-  /** Newest 200 messages, looking only at attachment METADATA on the customer's own messages. */
-  async function customerPostedAttachment(channel, customerId) {
+  const ticketOf = (interaction) => {
+    const ticket = runtime.tickets.get(interaction.channelId);
+    return ticket && ticket.guildId === interaction.guildId ? ticket : null;
+  };
+
+  /** Customer pressed Choose / Change Payment Method: show the shop's CURRENT supported methods privately. */
+  async function showPaymentPicker(interaction, ticket, config) {
+    if (ticket.status !== TICKET_STATUS.AWAITING_PAYMENT || ticket.resolution) return say(interaction, 'That step is no longer available.');
+    const current = (await liveConfig(interaction.guildId)) ?? config;
+    const methods = current.paymentMethods.filter((m) => m.enabled);
+    if (methods.length === 0) return say(interaction, 'This shop has no payment method set up yet. Please wait for the seller.');
+    return interaction.reply({ ...ui.paymentPicker(methods), flags: EPHEMERAL });
+  }
+
+  /** The customer picked a method in the private list. */
+  async function selectPayment(interaction) {
+    const ticket = ticketOf(interaction);
+    if (!ticket) return say(interaction, 'This ticket is no longer active.');
+    if (interaction.user.id !== ticket.customerId) return say(interaction, 'Only the customer who placed this order can choose how to pay.');
+    if (ticket.status !== TICKET_STATUS.AWAITING_PAYMENT || ticket.resolution) return say(interaction, 'That step is no longer available.');
+    const methodId = interaction.values?.[0];
+    const current = (await liveConfig(interaction.guildId)) ?? runtime.shops.get(interaction.guildId);
+    const method = ITEM_ID_RE.test(methodId ?? '') ? current?.paymentMethods.find((m) => m.id === methodId && m.enabled) : null;
+    if (!method) return say(interaction, 'That payment method is no longer available. Press Choose Payment Method again.');
+    if (ticket.busy) return say(interaction, 'Please wait a moment, your last step is still being saved.');
+    if (ticket.status !== TICKET_STATUS.AWAITING_PAYMENT) return say(interaction, 'That step is no longer available.'); // re-checked after the awaits above
+    ticket.busy = true; // claimed synchronously from here on
+    try {
+      await interaction.deferUpdate();
+      const channel = await channelOf(ticket);
+      const previousFlow = { ...ticket.flow };
+      if (ticket.flow.methodId === method.id && ticket.flow.methodMsgId) {
+        return await interaction.editReply({ content: `You already chose **${method.label}**. Its instructions are in this channel.`, components: [] });
+      }
+      const file = method.qr ? await guilds.fetchQrFile(interaction.guild, method.qr) : null;
+      const posted = await channel.send(ui.paymentMessage(method, file));
+      ticket.flow = { ...ticket.flow, methodId: method.id, methodLabel: method.label, methodMsgId: posted.id, usedProofIds: ticket.flow.usedProofIds };
+      try { await store.persist(ticket); } catch (e) {
+        ticket.flow = previousFlow;
+        await posted.delete().catch(() => {});
+        throw e;
+      }
+      if (previousFlow.methodMsgId) await channel.messages.fetch(previousFlow.methodMsgId).then((m) => m.delete()).catch(() => {});
+      await logEvent(ticket, `<@${ticket.customerId}> chose the payment method **${method.label}**.`);
+      return await interaction.editReply({ content: `Payment method: **${method.label}**. Follow the instructions posted in this channel, then upload your payment proof here and press Submit Payment Proof.`, components: [] });
+    } catch (e) {
+      logger.error('could not set the payment method', { error: e });
+      return interaction.editReply({ content: `Could not set the payment method. Nothing was changed; please try again.${reasonOf(e)}`, components: [] }).catch(() => {});
+    } finally {
+      ticket.busy = false;
+    }
+  }
+
+  const isImage = (a) => /^image\//.test(String(a?.contentType ?? '').split(';')[0]) || /\.(png|jpe?g|gif|webp)$/i.test(String(a?.name ?? ''));
+
+  /** The customer's newest unused image upload that came AFTER the payment instructions. Only attachment metadata is read. */
+  async function findNewProof(channel, customerId, afterId, used) {
     let before;
+    let best = null;
     for (let page = 0; page < PROOF_SCAN_PAGES; page += 1) {
       const batch = await channel.messages.fetch({ limit: 100, ...(before ? { before } : {}) });
       const messages = [...batch.values()];
-      if (messages.some((m) => m.author?.id === customerId && (m.attachments?.size ?? 0) > 0)) return true;
+      for (const m of messages) {
+        if (m.author?.id !== customerId || used.includes(m.id) || (afterId && BigInt(m.id) <= BigInt(afterId))) continue;
+        if (![...(m.attachments?.values?.() ?? [])].some(isImage)) continue;
+        if (!best || BigInt(m.id) > BigInt(best.id)) best = m;
+      }
       if (messages.length < 100) break;
       before = messages.map((m) => m.id).reduce((min, id) => (BigInt(id) < BigInt(min) ? id : min));
     }
-    return false;
+    return best;
   }
 
-  /** Staff-only check. The answer is ephemeral: nobody else in the ticket sees it. */
-  async function paymentProofCheck(interaction, ticket) {
-    if (!runtime.features.messageContent) return say(interaction, 'Payment proof detection is unavailable because the Message Content intent is not enabled for this bot.');
-    if (![TICKET_STATUS.AWAITING_PAYMENT, TICKET_STATUS.VERIFYING_PAYMENT].includes(ticket.status)) return say(interaction, 'That step is no longer available.');
-    await interaction.deferReply({ flags: EPHEMERAL });
+  /** Customer pressed Submit Payment Proof. Uploading a screenshot alone changes nothing; this explicit step does, and it never marks the order paid. */
+  async function submitProof(interaction, ticket) {
+    if (ticket.status !== TICKET_STATUS.AWAITING_PAYMENT || ticket.resolution) return say(interaction, 'That step is no longer available. Your payment proof may already have been submitted.');
+    if (!ticket.flow.methodId) return say(interaction, 'Choose a payment method first, then upload your proof.');
+    if (!runtime.features.messageContent) return say(interaction, 'Payment proof detection is unavailable because the Message Content intent is not enabled for this bot. Please tell the seller.');
+    if (ticket.busy) return say(interaction, 'Please wait a moment, your last step is still being saved.');
+    ticket.busy = true;
     try {
-      const found = await customerPostedAttachment(interaction.channel, ticket.customerId);
-      return await interaction.editReply({ content: found ? 'Payment proof attachment received.\nPayment has not been verified.' : 'No payment proof attachment found in the last 200 messages.' });
-    } catch (e) {
-      logger.warn('payment proof check failed', { error: e });
-      return interaction.editReply({ content: 'Could not check the ticket messages right now. Please try again.' });
+      await interaction.deferReply({ flags: EPHEMERAL });
+      const channel = await channelOf(ticket);
+      let proof;
+      try { proof = await findNewProof(channel, ticket.customerId, ticket.flow.methodMsgId, ticket.flow.usedProofIds); } catch (e) {
+        logger.warn('payment proof check failed', { error: e });
+        return await interaction.editReply({ content: 'Could not check the channel for your upload right now. Please try again.' });
+      }
+      if (!proof) return await interaction.editReply({ content: 'No new payment proof found. Upload your payment screenshot (an image) in this channel, after choosing your payment method, then press Submit Payment Proof again.' });
+      if (ticket.status !== TICKET_STATUS.AWAITING_PAYMENT) return await interaction.editReply({ content: 'That step is no longer available.' });
+      const previous = { status: ticket.status, flow: { ...ticket.flow } };
+      ticket.status = TICKET_STATUS.PROOF_SUBMITTED; // claimed synchronously
+      ticket.flow = { ...ticket.flow, proofMessageId: proof.id, usedProofIds: [...ticket.flow.usedProofIds, proof.id] };
+      try { await store.persist(ticket); } catch (e) {
+        ticket.status = previous.status; ticket.flow = previous.flow;
+        logger.error('could not save the payment proof submission', { error: e });
+        return await interaction.editReply({ content: 'Could not save your submission. Nothing was changed; please try again.' });
+      }
+      await logEvent(ticket, `Payment proof submitted by <@${ticket.customerId}> via **${ticket.flow.methodLabel ?? ticket.flow.methodId}**. Status: ${TICKET_STATUS.PROOF_SUBMITTED}. The payment is not verified.`);
+      await notify(ticket, `Payment proof submitted: ${linkToMessage(ticket, proof.id)} — staff, please review it.`, { staff: true });
+      return await interaction.editReply({ content: 'Your payment proof was submitted. It is NOT confirmed yet: staff will review it and you will be told the result here.' });
+    } finally {
+      ticket.busy = false;
     }
   }
 
+  // ------------------------------------------------------------------ staff steps
+  /** Move a ticket to its next stage. The new status is claimed synchronously so a second click sees it; a failed save is undone. */
+  async function transition(interaction, ticket, { from, to, mutate, history, tell = null }) {
+    if (!from.includes(ticket.status) || ticket.resolution) { await say(interaction, 'That step is no longer available.'); return false; }
+    const previous = { status: ticket.status, flow: { ...ticket.flow } };
+    ticket.status = to;
+    mutate?.(ticket.flow);
+    await interaction.deferUpdate();
+    try { await store.persist(ticket); } catch (e) {
+      ticket.status = previous.status; ticket.flow = previous.flow;
+      logger.error('could not update ticket', { error: e });
+      await say(interaction, 'Could not update the ticket. Please try again.');
+      return false;
+    }
+    await logEvent(ticket, `${history} Status: ${ui.statusText(ticket)}.`);
+    if (tell) await notify(ticket, tell, { customer: true });
+    return true;
+  }
+
   async function ticketButton(interaction, action) {
-    const ticket = runtime.tickets.get(interaction.channelId);
-    if (!ticket || ticket.guildId !== interaction.guildId) return say(interaction, 'This ticket is no longer active.');
+    const ticket = ticketOf(interaction);
+    if (!ticket) return say(interaction, 'This ticket is no longer active.');
+    if (LEGACY_ACTIONS.has(action)) { // a button from a ticket made before the new workflow: refresh the buttons instead of acting
+      try { await store.persist(ticket); } catch (e) { logger.warn('could not refresh ticket buttons', { error: e }); }
+      return say(interaction, 'This order uses the updated steps. Please use the buttons on the order message.');
+    }
     const config = await shopConfig(interaction.guildId);
     if (!config) return say(interaction, 'The shop configuration is not available right now. Try again shortly.');
     const guildInfo = { ownerId: interaction.guild.ownerId };
     const actor = actorOf(interaction);
-    const scope = ACTION_SCOPE[action]; // undefined for the customer's own "I've sent payment"
-    const staff = scope ? canActAsStaff(actor, guildInfo, config, ticket, scope, { allowOwnerSelfResolve }) : false;
-    const resolving = ['success', 'fail', 'force', 'already'].includes(action);
-    const t = TRANSITIONS[action];
-
     const ownsTicket = isCustomer(actor, ticket);
-    if (t?.who === 'customer') {
+
+    if (CUSTOMER_ACTIONS.has(action)) {
       if (!ownsTicket) return say(interaction, 'Only the customer who placed this order can press this.');
-    } else if (!staff) {
-      return say(interaction, ownsTicket && scope && actorScopes(actor, guildInfo, config).has(scope)
-        ? 'You cannot manage your own order. Another staff member must do this.'
-        : 'You are not allowed to use this button.');
+      return action === 'pay' ? showPaymentPicker(interaction, ticket, config) : submitProof(interaction, ticket);
     }
-    if (action === 'proof') return paymentProofCheck(interaction, ticket);
+
+    const scope = ACTION_SCOPE[action];
+    if (!scope) return say(interaction, 'Unknown action.');
+    if (!canActAsStaff(actor, guildInfo, config, ticket, scope, { allowOwnerSelfResolve })) {
+      return say(interaction, ownsTicket && actorScopes(actor, guildInfo, config).has(scope) ? 'You cannot manage your own order. Another staff member must do this.' : 'You are not allowed to use this button.');
+    }
     if (ticket.resolution && !['force', 'already'].includes(action)) return say(interaction, 'This ticket is already being resolved.');
+    const S = TICKET_STATUS;
+    const by = `<@${actor.userId}>`;
 
-    if (t) {
-      if (!t.from.includes(ticket.status)) return say(interaction, 'That step is no longer available.');
-      const previous = ticket.status;
-      ticket.status = t.to; // claimed synchronously: a second click sees the new status
-      await interaction.deferUpdate();
-      try { await store.persist(ticket); } catch (e) { ticket.status = previous; logger.error('could not update ticket', { error: e }); return say(interaction, 'Could not update the ticket. Please try again.'); }
-      return undefined;
+    switch (action) {
+      case 'review': {
+        const ok = await transition(interaction, ticket, {
+          from: [S.PROOF_SUBMITTED], to: S.UNDER_REVIEW, mutate: (f) => { f.reviewerId = actor.userId; },
+          history: `${by} started reviewing the payment proof.`,
+        });
+        if (ok && ticket.flow.proofMessageId) await interaction.followUp({ content: `Payment proof: ${linkToMessage(ticket, ticket.flow.proofMessageId)}`, flags: EPHEMERAL }).catch(() => {});
+        return undefined;
+      }
+      case 'verify':
+        if (!ticket.flow.proofMessageId) return say(interaction, 'There is no submitted payment proof to verify.');
+        await transition(interaction, ticket, {
+          from: [S.UNDER_REVIEW], to: S.AWAITING_FULFILLMENT,
+          history: `Payment verified by ${by}. Delivery has not happened yet.`,
+          tell: 'Your payment was verified. Staff will deliver your order next. It is not delivered yet.',
+        });
+        return undefined;
+      case 'startful':
+        await transition(interaction, ticket, {
+          from: [S.AWAITING_FULFILLMENT], to: S.FULFILLING, mutate: (f) => { f.fulfillerId = actor.userId; },
+          history: `${by} started fulfilling the order.`,
+          tell: 'Staff started delivering your order. It is not complete until staff mark it completed.',
+        });
+        return undefined;
+      case 'reject':
+        if (ticket.status !== S.UNDER_REVIEW) return say(interaction, 'Start the payment review first. Only a payment under review can be rejected.');
+        return interaction.showModal(ui.reasonModal('reject'));
+      case 'fail':
+        if (ticket.status === S.CLOSED) return say(interaction, 'That step is no longer available.');
+        return interaction.showModal(ui.reasonModal('cancel'));
+      case 'force':
+      case 'already':
+      case 'success':
+        break;
+      default:
+        return say(interaction, 'Unknown action.');
     }
-    if (!resolving) return say(interaction, 'Unknown action.');
 
-    if (action === 'success' && ticket.status !== TICKET_STATUS.PROCESSING_ORDER) return say(interaction, 'Verify the payment first. Only an order in \"Processing Order\" can be marked successful.');
+    // Completing an order (or deciding an archived record) writes a permanent record, so the permission is re-checked against the CURRENT config.
+    if (action === 'success' && ticket.status !== S.FULFILLING) return say(interaction, 'Start fulfillment first. An order can only be marked completed once delivery has started.');
     await interaction.deferUpdate();
-    // Resolving creates a permanent record, so the permission is re-checked against the CURRENT config.
     const live = await liveConfig(interaction.guildId);
     if (!live) return say(interaction, 'Could not confirm your current permissions right now. Nothing was changed. Please try again in a moment.');
     if (!canActAsStaff(actor, guildInfo, live, ticket, scope, { allowOwnerSelfResolve })) return say(interaction, 'You are not allowed to use this button.');
@@ -275,9 +543,53 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
       const r = await resolution.decideAmbiguous(ticket, action);
       return r.ok ? undefined : say(interaction, 'Nothing to decide on this ticket.');
     }
-    const r = await resolution.begin(ticket, action === 'success' ? 'successful' : 'failed');
+    const r = await resolution.begin(ticket, 'successful');
     if (!r.started) return say(interaction, r.reason === 'persist_failed' ? 'Could not save the result to the ticket. Nothing was recorded; please try again.' : 'This ticket is already being resolved.');
+    await logEvent(ticket, `Order marked completed (delivered) by ${by}.`);
     return undefined;
+  }
+
+  /** The reason form for rejecting a payment or cancelling an order. kind: 'reject' | 'cancel' */
+  async function reasonSubmit(interaction, kind) {
+    const ticket = ticketOf(interaction);
+    if (!ticket) return say(interaction, 'This ticket is no longer active.');
+    const S = TICKET_STATUS;
+    const scope = ACTION_SCOPE[kind === 'reject' ? 'reject' : 'fail'];
+    const guildInfo = { ownerId: interaction.guild.ownerId };
+    const actor = actorOf(interaction);
+    let reason = '';
+    try { reason = String(interaction.fields.getTextInputValue('reason') ?? '').replace(/\s+/g, ' ').trim(); } catch { reason = ''; }
+    if (reason.length < 5) return say(interaction, 'Please give a reason of at least 5 characters. Nothing was changed.');
+    reason = reason.slice(0, 300);
+    if (ticket.resolution) return say(interaction, 'This ticket is already being resolved.');
+    if (kind === 'reject' ? ticket.status !== S.UNDER_REVIEW : ticket.status === S.CLOSED) return say(interaction, 'That step is no longer available.');
+    await interaction.deferReply({ flags: EPHEMERAL });
+    // Both actions are decisions about money, so the permission is re-checked against the CURRENT config.
+    const live = await liveConfig(interaction.guildId);
+    if (!live) return say(interaction, 'Could not confirm your current permissions right now. Nothing was changed. Please try again in a moment.');
+    if (!canActAsStaff(actor, guildInfo, live, ticket, scope, { allowOwnerSelfResolve })) return say(interaction, 'You are not allowed to do this.');
+    const by = `<@${actor.userId}>`;
+
+    if (kind === 'reject') {
+      if (ticket.status !== S.UNDER_REVIEW) return say(interaction, 'That step is no longer available.');
+      const previous = { status: ticket.status, flow: { ...ticket.flow } };
+      ticket.status = S.AWAITING_PAYMENT; // claimed synchronously
+      ticket.flow = { ...ticket.flow, proofMessageId: null, reviewerId: null, rejections: ticket.flow.rejections + 1 };
+      try { await store.persist(ticket); } catch (e) {
+        ticket.status = previous.status; ticket.flow = previous.flow;
+        logger.error('could not save the payment rejection', { error: e });
+        return say(interaction, 'Could not save the rejection. Nothing was changed; please try again.');
+      }
+      await logEvent(ticket, `Payment rejected by ${by}. Reason: ${reason} Status: ${ui.statusText(ticket)}.`);
+      await notify(ticket, `Your payment was rejected. Reason: ${reason}\nYou can send a correct payment and submit new proof, or ask staff for help.`, { customer: true });
+      return interaction.editReply({ content: 'Payment rejected. The customer was told why and can submit new proof.' });
+    }
+
+    const r = await resolution.begin(ticket, 'failed');
+    if (!r.started) return say(interaction, r.reason === 'persist_failed' ? 'Could not save the result to the ticket. Nothing was recorded; please try again.' : 'This ticket is already being resolved.');
+    await logEvent(ticket, `Order cancelled by ${by}. Reason: ${reason}`);
+    await notify(ticket, `Your order was cancelled. Reason: ${reason}`, { customer: true });
+    return interaction.editReply({ content: 'Order cancelled. The result is being saved.' });
   }
 
   // ------------------------------------------------------------------ /roshop-qr
@@ -360,9 +672,10 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
     return {
       guildId, channelId: channel.id, customerId: topic.customerId, serviceId: topic.serviceId, messageId: message.id,
       status: state.status, resolution: state.resolution, notice: null,
-      embedBase: { title: embed.title ?? 'Order', description: embed.description ?? '', fields: (embed.fields ?? []).filter((f) => !f.name.startsWith(SYSTEM_FIELD)).map((f) => ({ name: f.name, value: f.value, inline: f.inline })) },
+      flow: { ...state.flow, methodLabel: state.flow.methodId ? (runtime.shops.get(guildId)?.paymentMethods.find((m) => m.id === state.flow.methodId)?.label ?? null) : null },
+      embedBase: { title: embed.title ?? 'Order', description: embed.description ?? '', thumbnailUrl: embed.thumbnail?.url ?? null, fields: (embed.fields ?? []).filter((f) => !f.name.startsWith(SYSTEM_FIELD)).map((f) => ({ name: f.name, value: f.value, inline: f.inline })) },
     };
   }
 
-  return { startOrder, submitOrder, ticketButton, qrCommand, qrAutocomplete, recover, rescan: recover, shopConfig, resolution, store };
+  return { startOrder, submitOrder, draftButton, selectPayment, reasonSubmit, ticketButton, qrCommand, qrAutocomplete, recover, rescan: recover, shopConfig, resolution, store };
 }

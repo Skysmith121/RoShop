@@ -4,7 +4,7 @@ import { TICKET_STATUS } from '../shared/constants.js';
 import { silentLogger } from '../shared/logger.js';
 import { REFERENCE_ID_RE, newReferenceId } from '../shared/ids.js';
 import { RETRY_DELAYS_MS, createResolutionManager } from '../bot/discord/resolution.js';
-import { decodeFooter, decodeTopic, encodeFooter, encodeTopic } from '../bot/discord/ticketState.js';
+import { decodeFooter, decodeTopic, emptyFlow, encodeFooter, encodeTopic, normalizeStatus } from '../bot/discord/ticketState.js';
 import { canActAsStaff, isStaff } from '../bot/discord/permissions.js';
 
 const GUILD = '111111111111111111';
@@ -222,10 +222,13 @@ test('ticket state: topic and footer round-trip and reject garbage', () => {
   assert.deepEqual(decodeTopic(topic), { customerId: '333333333333333333', serviceId: 'robux_plus', messageId: '444444444444444444' });
   assert.equal(decodeTopic(encodeTopic({ customerId: '333333333333333333', serviceId: 'x' })).messageId, null);
   for (const bad of [null, '', 'hello', 'roshop:v1 c=abc s=x', 'roshop:v1 c=333333333333333333 s=BAD!', 'roshop:v1 c=333333333333333333 s=x m=zz', `roshop:v2 c=333333333333333333 s=x`]) assert.equal(decodeTopic(bad), null, String(bad));
-  for (const status of Object.values(TICKET_STATUS)) assert.deepEqual(decodeFooter(encodeFooter({ status })), { status, resolution: null });
+  for (const status of Object.values(TICKET_STATUS)) assert.deepEqual(decodeFooter(encodeFooter({ status })), { status: normalizeStatus(status), resolution: null, flow: emptyFlow() });
+  const flow = { methodId: 'gcash', methodMsgId: '444444444444444441', proofMessageId: '444444444444444442', usedProofIds: ['444444444444444441', '444444444444444442'], reviewerId: '333333333333333333', fulfillerId: '333333333333333334', rejections: 2 };
+  assert.deepEqual(decodeFooter(encodeFooter({ status: TICKET_STATUS.UNDER_REVIEW, flow })).flow, flow);
+  assert.deepEqual(decodeFooter('RoShop ticket | st=7 | pm=BAD! | pf=zz | rv=1 | rj=x').flow, emptyFlow(), 'garbage flow values are ignored, not trusted');
   const resolution = { referenceId: newReferenceId(), processedAt: '2026-11-25T08:00:00.000Z', outcome: 'failed', ambiguous: true, force: true, done: false };
-  assert.deepEqual(decodeFooter(encodeFooter({ status: TICKET_STATUS.PROCESSING_ORDER, resolution })), { status: TICKET_STATUS.PROCESSING_ORDER, resolution });
-  for (const bad of [null, 'x', 'RoShop ticket | st=9', 'RoShop ticket | st=1 | ref=TRX-bad | at=2026-11-25T08:00:00.000Z | o=s', 'RoShop ticket | st=1 | ref=TRX-AAAAAAAAAAAAAAAA | at=nope | o=s', 'RoShop ticket | st=1 | ref=TRX-AAAAAAAAAAAAAAAA | at=2026-11-25T08:00:00.000Z | o=z']) assert.equal(decodeFooter(bad), null, String(bad));
+  assert.deepEqual(decodeFooter(encodeFooter({ status: TICKET_STATUS.FULFILLING, resolution })), { status: TICKET_STATUS.FULFILLING, resolution, flow: emptyFlow() });
+  for (const bad of [null, 'x', 'RoShop ticket | st=99', 'RoShop ticket | st=1 | ref=TRX-bad | at=2026-11-25T08:00:00.000Z | o=s', 'RoShop ticket | st=1 | ref=TRX-AAAAAAAAAAAAAAAA | at=nope | o=s', 'RoShop ticket | st=1 | ref=TRX-AAAAAAAAAAAAAAAA | at=2026-11-25T08:00:00.000Z | o=z']) assert.equal(decodeFooter(bad), null, String(bad));
 });
 
 test('permissions: scopes are separate, ticket-staff roles carry only ticket handling, Administrator grants nothing', () => {

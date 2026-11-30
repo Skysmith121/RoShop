@@ -11,7 +11,7 @@ export class TaskError extends Error {
   }
 }
 
-const PERMANENT_DISCORD_CODES = new Set([50013, 50001, 10003, 10004, 10006, 10008, 10015, 10007, 30007]);
+const PERMANENT_DISCORD_CODES = new Set([10003, 10004, 10006, 10008, 10015, 10007, 30007]);
 
 /** Decide whether a failure is worth retrying. Unknown failures are retried (the attempt limit stops them). */
 export function classify(e) {
@@ -24,7 +24,8 @@ export function classify(e) {
     const wait = Number(e.retryAfter ?? e.rawError?.retry_after ?? 0);
     return new TaskError('rate_limited', 'Discord asked the bot to slow down. Retrying shortly.', { permanent: false, retryAfterMs: wait > 0 ? Math.ceil(wait * 1000) : null });
   }
-  if (e?.code === 50013 || e?.code === 50001) return new TaskError('missing_permissions', 'The bot is missing a permission it needs for this.', { permanent: true });
+  if (e?.code === 50013) return new TaskError('missing_permissions', 'Discord refused a bot action: the bot lacks a permission, or its role sits below something it must change.', { permanent: true });
+  if (e?.code === 50001) return new TaskError('missing_access', 'Discord says the bot cannot see or reach what this task needs (check its access to the server, category or channel).', { permanent: true });
   if (PERMANENT_DISCORD_CODES.has(e?.code)) return new TaskError('discord_not_found', 'Discord could not find what this task refers to.', { permanent: true });
   return new TaskError('temporary_error', 'A temporary problem occurred. Retrying.', { permanent: false });
 }

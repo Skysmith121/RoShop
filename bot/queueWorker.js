@@ -43,7 +43,7 @@ export function createQueueWorker({ dashboard, runtime, handlers, authz, logger,
       return { outcome: 'success', result: out?.result ?? null, secret: out?.secret };
     } catch (e) {
       const err = classify(e);
-      if (!(e instanceof TaskError)) logger.warn('task failed', { type: task.type, error: e });
+      if (!(e instanceof TaskError)) logger.warn('task failed', { type: task.type, code: e?.code, status: e?.status, error: e });
       return err.permanent
         ? { outcome: 'fail', errorCode: err.code, errorMessage: err.message }
         : { outcome: 'retry', errorCode: err.code, errorMessage: err.message, retryAfterMs: err.retryAfterMs };

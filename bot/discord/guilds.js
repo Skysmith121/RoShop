@@ -21,15 +21,24 @@ export function createGuildService({ client, djs, runtime, ui, logger, fetchImpl
     return e?.code ? `${text} (Discord code ${e.code})` : e?.status ? `${text} (HTTP ${e.status})` : text;
   };
 
+  /** Where a Discord REST failure happened, for the logs and the message (never contains tokens or request bodies). */
+  const pathOf = (e) => (typeof e?.url === 'string' ? e.url.replace(/^https?:\/\/[^/]+/, '').replace(/\/webhooks\/\d+\/[\w-]+/, '/webhooks/<redacted>') : undefined);
+
   /** Turn whatever Discord (or a stalled request) threw into an error the dashboard can show, saying what was being done. */
   const explain = (e, doing = 'talking to Discord') => {
     if (e instanceof HttpError) return e;
     if (e?.code === 50013 || e?.code === 50001) {
-      return new HttpError(403, 'missing_permissions', 'The bot is missing permissions. Give it Manage Channels, Manage Roles, View Channels, Send Messages, Embed Links, Attach Files and Read Message History.');
+      // Log what Discord actually said. 50013 (Missing Permissions) and 50001 (Missing Access) are different problems, and
+      // neither proves a permission is unticked: a role-hierarchy limit or an overwrite on one channel gives the same code.
+      logger.error('discord denied a bot request', { doing, code: e.code, status: e.status, method: e.method, path: pathOf(e), discordMessage: e?.rawError?.message ?? e?.message });
+      const where = `while ${doing}: ${detailOf(e)}${e.method && pathOf(e) ? ` [${e.method} ${pathOf(e)}]` : ''}`;
+      return e.code === 50001
+        ? new HttpError(403, 'missing_access', `Discord says the bot cannot see or reach something it needs ${where}. Check the bot's access to this server, category and channels.`)
+        : new HttpError(403, 'missing_permissions', `Discord refused a bot action ${where}. The bot needs Manage Channels, Manage Roles, View Channels, Send Messages, Embed Links, Attach Files and Read Message History, and its role must sit above anything it changes.`);
     }
     if (e?.status === 429) return e; // the queue worker turns this into a timed retry
     if (NEVER_RETRY.has(e?.code)) return new HttpError(400, 'discord_rejected', `Discord refused the request while ${doing}: ${detailOf(e)}`);
-    logger.error('discord operation failed', { doing, error: e });
+    logger.error('discord operation failed', { doing, code: e?.code, status: e?.status, method: e?.method, path: pathOf(e), error: e });
     return new HttpError(502, 'discord_error', `Discord returned an error while ${doing}: ${detailOf(e)}`);
   };
   const wrap = async (fn, doing) => {

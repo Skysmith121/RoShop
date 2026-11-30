@@ -20,7 +20,11 @@ export const requestsInFlight = () => inFlight;
 export function watchRequests(fn) { watchers.add(fn); return () => watchers.delete(fn); }
 const track = (delta) => { inFlight = Math.max(0, inFlight + delta); for (const fn of watchers) { try { fn(inFlight); } catch { /* a broken watcher must not break requests */ } } };
 
-export async function api(method, path, body, { quiet = false } = {}) {
+// No request may hang forever: a stalled Worker or network would otherwise leave the page "loading" indefinitely.
+const REQUEST_TIMEOUT_MS = 30_000;
+const QUIET_TIMEOUT_MS = 15_000; // background polls are retried by their caller, so they give up sooner
+
+export async function api(method, path, body, { quiet = false, timeoutMs = quiet ? QUIET_TIMEOUT_MS : REQUEST_TIMEOUT_MS } = {}) {
   const headers = {};
   if (method !== 'GET') {
     headers['content-type'] = 'application/json';
@@ -30,8 +34,12 @@ export async function api(method, path, body, { quiet = false } = {}) {
   try {
     let res;
     try {
-      res = await fetch(path, { method, headers, credentials: 'same-origin', body: body === undefined ? undefined : JSON.stringify(body) });
-    } catch {
+      res = await fetch(path, { method, headers, credentials: 'same-origin', body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+    } catch (e) {
+      if (e?.name === 'TimeoutError' || e?.name === 'AbortError') {
+        // Status 0 keeps task polling treating this as a hiccup. Repeating a start request is safe: queued tasks are de-duplicated per server.
+        throw new ApiError(0, { error: 'timeout', message: 'The dashboard server did not answer in time. Nothing is lost; try again in a moment.' });
+      }
       throw new ApiError(0, { error: 'network', message: 'Could not reach the dashboard server. Check your connection and try again.' });
     }
     let json = null;

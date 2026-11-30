@@ -26,4 +26,13 @@
 .legal-foot-links { display: flex; gap: 1.1rem; }
 .legal-foot a { color: var(--text-2); }
 @media (max-width: 620px) { .legal-links { display: none; } .toc ol { columns: 1; } }
+/* owner setup guide (Documentation, section 4): numbered steps and a closing note */
+.guide { list-style: none; margin: 1.2rem 0; padding: 0; counter-reset: guide; }
+.guide > li { position: relative; margin: 0 0 1rem; padding: 1rem 1.1rem 1rem 3.6rem; border: 1px solid var(--line); border-radius: var(--r-lg, 14px); background: var(--surface); counter-increment: guide; }
+.guide > li::before { content: counter(guide); position: absolute; left: 1rem; top: 1rem; width: 1.9rem; height: 1.9rem; display: grid; place-items: center; border-radius: 50%; background: var(--grad); color: var(--on-brand); font: 800 .9rem var(--display); }
+.guide > li h3 { margin: .1rem 0 .4rem; }
+.guide > li p { margin: 0 0 .6rem; }
+.guide > li p:last-child { margin-bottom: 0; }
+.callout { padding: .9rem 1.1rem; border: 1px solid color-mix(in srgb, var(--brand-2) 35%, var(--line)); border-radius: var(--r-md, 10px); background: var(--info-bg); }
+@media (max-width: 620px) { .guide > li { padding: 3.3rem 1rem 1rem; } }
 @media print { .topbar, .toc, .legal-foot-links { display: none; } .legal { max-width: none; } body::before { display: none; } }

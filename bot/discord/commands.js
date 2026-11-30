@@ -10,7 +10,13 @@ export function buildCommands(djs) {
     .addAttachmentOption((o) => o.setName('image').setDescription('QR code image (PNG, JPG, WEBP or GIF, max 5 MB)').setRequired(true))
     .setDefaultMemberPermissions(djs.PermissionFlagsBits.ManageGuild)
     .setDMPermission(false);
-  return [qr.toJSON()];
+  const cancel = new djs.SlashCommandBuilder()
+    .setName('cancel')
+    .setDescription('Server owner only: cancel the order in this ticket, even if staff have claimed it')
+    .addStringOption((o) => o.setName('reason').setDescription('Why the order is cancelled (shown to the customer)').setRequired(true))
+    .setDefaultMemberPermissions(djs.PermissionFlagsBits.ManageGuild)
+    .setDMPermission(false);
+  return [qr.toJSON(), cancel.toJSON()];
 }
 
 export async function registerCommands(client, djs) {

@@ -37,7 +37,7 @@ export function decodeTopic(topic) {
 }
 
 /** What the order workflow has recorded so far. Small enough to live in the control message footer. */
-export const emptyFlow = () => ({ methodId: null, methodMsgId: null, proofMessageId: null, usedProofIds: [], reviewerId: null, fulfillerId: null, rejections: 0 });
+export const emptyFlow = () => ({ methodId: null, methodMsgId: null, proofMessageId: null, usedProofIds: [], reviewerId: null, fulfillerId: null, claimerId: null, rejections: 0 });
 const MAX_USED_PROOFS = 5;
 
 /** resolution: { referenceId, processedAt, outcome, ambiguous?, force? } or null; flow: see emptyFlow */
@@ -50,6 +50,7 @@ export function encodeFooter({ status, resolution = null, flow = null }) {
     if (flow.usedProofIds?.length) parts.push(`pu=${flow.usedProofIds.slice(-MAX_USED_PROOFS).join(',')}`);
     if (flow.reviewerId) parts.push(`rv=${flow.reviewerId}`);
     if (flow.fulfillerId) parts.push(`fu=${flow.fulfillerId}`);
+    if (flow.claimerId) parts.push(`cl=${flow.claimerId}`);
     if (flow.rejections) parts.push(`rj=${Math.min(99, flow.rejections)}`);
   }
   if (resolution) {
@@ -80,6 +81,7 @@ export function decodeFooter(text) {
   flow.usedProofIds = (kv.pu ?? '').split(',').filter((v) => SNOWFLAKE_RE.test(v)).slice(-MAX_USED_PROOFS);
   flow.reviewerId = snow(kv.rv);
   flow.fulfillerId = snow(kv.fu);
+  flow.claimerId = snow(kv.cl);
   flow.rejections = Number.isInteger(Number(kv.rj)) ? Math.max(0, Math.min(99, Number(kv.rj))) : 0;
   return { status: normalizeStatus(STATUS_ORDER[idx]), resolution, flow };
 }

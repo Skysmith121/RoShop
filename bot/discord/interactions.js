@@ -2,7 +2,7 @@
 // pattern, so malformed or forged IDs never reach the handlers.
 
 const ORDER_BUTTON = /^rs:order:([a-z0-9_]{1,24})$/;
-const TICKET_BUTTON = /^rs:t:(pay|submitproof|review|verify|reject|startful|success|fail|force|already|paid|unpaid|proof)$/;
+const TICKET_BUTTON = /^rs:t:(pay|submitproof|claim|review|verify|reject|startful|success|fail|force|already|paid|unpaid|proof)$/;
 const DRAFT_BUTTON = /^rs:c:(ok|no|retry):([a-z2-7]{10})$/;
 const REASON_MODAL = /^rs:r:(reject|cancel)$/;
 const SERVICE_ID = /^[a-z0-9_]{1,24}$/;
@@ -24,6 +24,7 @@ export function createInteractionHandler({ djs, tickets, runtime, logger }) {
       if (interaction.isAutocomplete?.()) { await tickets.qrAutocomplete(interaction); return; }
       if (interaction.isChatInputCommand?.()) {
         if (interaction.commandName === 'roshop-qr') await tickets.qrCommand(interaction);
+        else if (interaction.commandName === 'cancel') await tickets.cancelCommand(interaction);
         return;
       }
       if (interaction.isButton?.()) {

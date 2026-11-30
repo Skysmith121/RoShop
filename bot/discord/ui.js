@@ -100,6 +100,7 @@ export function createUi(djs) {
     else if (ticket.status === S.UNDER_REVIEW) list = [b('verify', 'Verify Payment', ButtonStyle.Success), b('reject', 'Reject Payment', ButtonStyle.Danger), cancel(ButtonStyle.Secondary)];
     else if (ticket.status === S.AWAITING_FULFILLMENT) list = [b('startful', 'Start Fulfillment', ButtonStyle.Primary), cancel(ButtonStyle.Secondary)];
     else if (ticket.status === S.FULFILLING) list = [b('success', 'Mark Completed', ButtonStyle.Success), cancel()];
+    if (list.length && !r && !ticket.flow?.claimerId) list = [b('claim', 'Claim Order', ButtonStyle.Primary), ...list]; // staff take the order first; until then it has no handler
     return list.length ? [new ActionRowBuilder().addComponents(...list)] : [];
   }
 
@@ -111,6 +112,7 @@ export function createUi(djs) {
     if (base.thumbnailUrl) embed.setThumbnail(base.thumbnailUrl);
     const next = nextStep(ticket);
     if (next) embed.addFields({ name: `${SYSTEM_FIELD}What happens next`, value: trunc(next, 1024) });
+    if (ticket.flow?.claimerId) embed.addFields({ name: `${SYSTEM_FIELD}Claimed By`, value: `<@${ticket.flow.claimerId}>`, inline: true });
     if (ticket.flow?.methodLabel) embed.addFields({ name: `${SYSTEM_FIELD}Payment Method`, value: trunc(ticket.flow.methodLabel, 1024), inline: true });
     if (ticket.resolution) embed.addFields({ name: `${SYSTEM_FIELD}Reference`, value: ticket.resolution.referenceId });
     if (ticket.notice) embed.addFields({ name: `${SYSTEM_FIELD}Notice`, value: trunc(ticket.notice, 1024) });

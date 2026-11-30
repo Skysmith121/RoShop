@@ -17,8 +17,19 @@ const DONE_DRAFT_TTL_MS = 10 * 60_000; // a submitted confirmation is remembered
 // Which permission each staff button needs. The server owner holds all of them; a ticket-staff role only tickets.manage.
 // Reviewing, verifying and rejecting payments, and starting fulfillment, are ticket handling. Completing or cancelling an
 // order writes the permanent transaction record, so it keeps the stricter `transactions.resolve` it always had.
-const ACTION_SCOPE = { review: 'tickets.manage', verify: 'tickets.manage', reject: 'tickets.manage', startful: 'tickets.manage', success: 'transactions.resolve', fail: 'transactions.resolve', force: 'transactions.resolve', already: 'transactions.resolve' };
+const ACTION_SCOPE = { claim: 'tickets.manage', review: 'tickets.manage', verify: 'tickets.manage', reject: 'tickets.manage', startful: 'tickets.manage', success: 'transactions.resolve', fail: 'transactions.resolve', force: 'transactions.resolve', already: 'transactions.resolve' };
 const CUSTOMER_ACTIONS = new Set(['pay', 'submitproof']);
+// Once staff claim an order, only that staff member does its steps (see claimScope / claimBlock).
+const CLAIM_GATED = new Set(['review', 'verify', 'reject', 'startful', 'success', 'fail']);
+/** The claimer may take every step of their own order with the ticket-handling permission; everyone else keeps the usual scope. */
+const claimScope = (ticket, userId, action) => (CLAIM_GATED.has(action) && ticket.flow.claimerId === userId ? 'tickets.manage' : ACTION_SCOPE[action]);
+/** A message when this person may not take this step because of the claim, otherwise null. An unclaimed order can still be cancelled with the usual permission. */
+function claimBlock(ticket, userId, action) {
+  if (!CLAIM_GATED.has(action)) return null;
+  const claimer = ticket.flow.claimerId;
+  if (claimer) return claimer === userId ? null : `This order was claimed by <@${claimer}>. Only they can handle it.`;
+  return action === 'fail' ? null : 'Press Claim Order first. Only the staff member who claims an order can handle it.';
+}
 const LEGACY_ACTIONS = new Set(['paid', 'unpaid', 'proof']); // buttons from tickets created before this workflow
 
 /** A reason the order was refused that is safe to show to the customer. */
@@ -486,16 +497,27 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
       return action === 'pay' ? showPaymentPicker(interaction, ticket, config) : submitProof(interaction, ticket);
     }
 
-    const scope = ACTION_SCOPE[action];
+    const scope = claimScope(ticket, actor.userId, action);
     if (!scope) return say(interaction, 'Unknown action.');
     if (!canActAsStaff(actor, guildInfo, config, ticket, scope, { allowOwnerSelfResolve })) {
       return say(interaction, ownsTicket && actorScopes(actor, guildInfo, config).has(scope) ? 'You cannot manage your own order. Another staff member must do this.' : 'You are not allowed to use this button.');
     }
     if (ticket.resolution && !['force', 'already'].includes(action)) return say(interaction, 'This ticket is already being resolved.');
+    const blocked = claimBlock(ticket, actor.userId, action);
+    if (blocked) return say(interaction, blocked);
     const S = TICKET_STATUS;
     const by = `<@${actor.userId}>`;
 
     switch (action) {
+      case 'claim': {
+        if (ticket.status === S.CLOSED) return say(interaction, 'That step is no longer available.');
+        if (ticket.flow.claimerId) return say(interaction, ticket.flow.claimerId === actor.userId ? 'You already claimed this order.' : `This order was already claimed by <@${ticket.flow.claimerId}>.`);
+        await transition(interaction, ticket, {
+          from: [S.AWAITING_PAYMENT, S.PROOF_SUBMITTED, S.UNDER_REVIEW, S.AWAITING_FULFILLMENT, S.FULFILLING, S.ORDER_SUBMITTED], to: ticket.status, mutate: (f) => { f.claimerId = actor.userId; },
+          history: `${by} claimed the order.`,
+        });
+        return undefined;
+      }
       case 'review': {
         const ok = await transition(interaction, ticket, {
           from: [S.PROOF_SUBMITTED], to: S.UNDER_REVIEW, mutate: (f) => { f.reviewerId = actor.userId; },
@@ -539,6 +561,7 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
     const live = await liveConfig(interaction.guildId);
     if (!live) return say(interaction, 'Could not confirm your current permissions right now. Nothing was changed. Please try again in a moment.');
     if (!canActAsStaff(actor, guildInfo, live, ticket, scope, { allowOwnerSelfResolve })) return say(interaction, 'You are not allowed to use this button.');
+    if (claimBlock(ticket, actor.userId, action)) return say(interaction, claimBlock(ticket, actor.userId, action));
     if (action === 'force' || action === 'already') {
       const r = await resolution.decideAmbiguous(ticket, action);
       return r.ok ? undefined : say(interaction, 'Nothing to decide on this ticket.');
@@ -554,9 +577,10 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
     const ticket = ticketOf(interaction);
     if (!ticket) return say(interaction, 'This ticket is no longer active.');
     const S = TICKET_STATUS;
-    const scope = ACTION_SCOPE[kind === 'reject' ? 'reject' : 'fail'];
     const guildInfo = { ownerId: interaction.guild.ownerId };
     const actor = actorOf(interaction);
+    const stepAction = kind === 'reject' ? 'reject' : 'fail';
+    const scope = claimScope(ticket, actor.userId, stepAction);
     let reason = '';
     try { reason = String(interaction.fields.getTextInputValue('reason') ?? '').replace(/\s+/g, ' ').trim(); } catch { reason = ''; }
     if (reason.length < 5) return say(interaction, 'Please give a reason of at least 5 characters. Nothing was changed.');
@@ -568,6 +592,7 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
     const live = await liveConfig(interaction.guildId);
     if (!live) return say(interaction, 'Could not confirm your current permissions right now. Nothing was changed. Please try again in a moment.');
     if (!canActAsStaff(actor, guildInfo, live, ticket, scope, { allowOwnerSelfResolve })) return say(interaction, 'You are not allowed to do this.');
+    if (claimBlock(ticket, actor.userId, stepAction)) return say(interaction, claimBlock(ticket, actor.userId, stepAction));
     const by = `<@${actor.userId}>`;
 
     if (kind === 'reject') {
@@ -588,6 +613,30 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
     const r = await resolution.begin(ticket, 'failed');
     if (!r.started) return say(interaction, r.reason === 'persist_failed' ? 'Could not save the result to the ticket. Nothing was recorded; please try again.' : 'This ticket is already being resolved.');
     await logEvent(ticket, `Order cancelled by ${by}. Reason: ${reason}`);
+    await notify(ticket, `Your order was cancelled. Reason: ${reason}`, { customer: true });
+    return interaction.editReply({ content: 'Order cancelled. The result is being saved.' });
+  }
+
+  // ------------------------------------------------------------------ /cancel (server owner override)
+  /** The server owner can cancel any order from inside its ticket, even one that staff have claimed. Same result as the Cancel Order button. */
+  async function cancelCommand(interaction) {
+    const ticket = ticketOf(interaction);
+    if (!ticket) return say(interaction, 'Use /cancel inside an active order ticket.');
+    const guildInfo = { ownerId: interaction.guild.ownerId };
+    if (interaction.user.id !== guildInfo.ownerId) return say(interaction, 'Only the server owner can use /cancel.');
+    let reason = String(interaction.options.getString('reason') ?? '').replace(/\s+/g, ' ').trim();
+    if (reason.length < 5) return say(interaction, 'Please give a reason of at least 5 characters. Nothing was changed.');
+    reason = reason.slice(0, 300);
+    if (ticket.resolution) return say(interaction, 'This ticket is already being resolved.');
+    if (ticket.status === TICKET_STATUS.CLOSED) return say(interaction, 'That step is no longer available.');
+    await interaction.deferReply({ flags: EPHEMERAL });
+    // Cancelling writes the permanent record, so the permission is re-checked against the CURRENT config (as the Cancel Order form does).
+    const live = await liveConfig(interaction.guildId);
+    if (!live) return say(interaction, 'Could not confirm your current permissions right now. Nothing was changed. Please try again in a moment.');
+    if (!canActAsStaff(actorOf(interaction), guildInfo, live, ticket, ACTION_SCOPE.fail, { allowOwnerSelfResolve })) return say(interaction, 'You cannot manage your own order. Another staff member must do this.');
+    const r = await resolution.begin(ticket, 'failed');
+    if (!r.started) return say(interaction, r.reason === 'persist_failed' ? 'Could not save the result to the ticket. Nothing was recorded; please try again.' : 'This ticket is already being resolved.');
+    await logEvent(ticket, `Order cancelled by the server owner <@${interaction.user.id}> (owner override). Reason: ${reason}`);
     await notify(ticket, `Your order was cancelled. Reason: ${reason}`, { customer: true });
     return interaction.editReply({ content: 'Order cancelled. The result is being saved.' });
   }
@@ -677,5 +726,5 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
     };
   }
 
-  return { startOrder, submitOrder, draftButton, selectPayment, reasonSubmit, ticketButton, qrCommand, qrAutocomplete, recover, rescan: recover, shopConfig, resolution, store };
+  return { startOrder, submitOrder, draftButton, selectPayment, reasonSubmit, ticketButton, cancelCommand, qrCommand, qrAutocomplete, recover, rescan: recover, shopConfig, resolution, store };
 }

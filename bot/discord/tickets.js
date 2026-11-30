@@ -84,12 +84,14 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
       ticket.notice = notices[kind] ?? null;
       if (kind === 'closed') ticket.notice = null;
       try {
-        const { channel, message } = await fetchControlMessage(ticket);
+        const { message } = await fetchControlMessage(ticket);
         await message.edit(ui.ticketMessage(ticket));
         if (kind === 'closed') {
-          const cfg = runtime.shops.get(ticket.guildId);
-          const seconds = cfg?.ticket?.closeDelaySeconds ?? 30;
-          await channel.send({ content: `Ticket closed — ${ui.statusText(ticket)}. Reference: ${ticket.resolution.referenceId}${cfg?.ticket?.closeAction === 'lock' ? '' : `. This channel will be deleted in ${seconds}s.`}`, allowedMentions: noMentions });
+          const done = ticket.resolution.outcome === 'successful';
+          await postStage(ticket, done ? 'delivered' : 'closed', {
+            by: done ? (ticket.resolvedBy ?? ticket.flow?.fulfillerId ?? null) : null,
+            reference: ticket.resolution.referenceId, outcome: ticket.resolution.outcome, thumbnailUrl: done ? (ticket.embedBase?.thumbnailUrl ?? null) : null,
+          });
         }
       } catch (e) { logger.warn('could not update ticket message', { error: e }); }
     },
@@ -148,6 +150,41 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
       const pings = [customer ? `<@${ticket.customerId}>` : '', ...roles.map((id) => `<@&${id}>`)].filter(Boolean).join(' ');
       await channel.send({ content: `${pings} ${text}`.trim().slice(0, 1900), allowedMentions: { users: customer ? [ticket.customerId] : [], roles } });
     } catch (e) { logger.warn('could not post a ticket notice', { error: e }); }
+  }
+
+  // ------------------------------------------------------------------ stage cards
+  // One colour-coded embed per major stage. A new card replaces the previous one (the previous card is deleted once the new one
+  // is posted); the final, rejection and cancellation cards are kept. Only the bot's own cards are ever deleted, and only the
+  // id of the current card is remembered in memory: after a restart an old card is simply left in place. The control message,
+  // its footer, and the customer's proof messages are never touched here.
+  const STAGE_PINGS = { proof: { staff: true }, verified: { customer: true }, fulfilling: { customer: true }, delivered: { customer: true }, rejected: { customer: true }, cancelled: { customer: true } };
+  const STAGE_KEPT = new Set(['delivered', 'rejected', 'cancelled', 'closed']);
+
+  const orderCode = (channel, ticket) => (/^order-([a-z0-9]+)$/i.exec(String(channel?.name ?? ''))?.[1] ?? String(ticket.channelId ?? '').slice(-5)).toUpperCase();
+
+  async function deleteOwnMessage(channel, messageId) {
+    if (!messageId) return;
+    await channel.messages.fetch(messageId).then((m) => m.delete()).catch(() => {});
+  }
+
+  /** Post a stage card (pings go in the message text, since mentions inside an embed notify nobody), then delete the previous card. Best effort. */
+  async function postStage(ticket, stage, data = {}) {
+    try {
+      const channel = await channelOf(ticket);
+      const { customer = false, staff = false } = STAGE_PINGS[stage] ?? {};
+      const cfg = runtime.shops.get(ticket.guildId);
+      const guild = client.guilds.cache.get(ticket.guildId);
+      const roles = staff ? (cfg?.ticket?.staffRoleIds ?? []).filter((id) => guild?.roles?.cache?.has(id)) : [];
+      const pings = [customer ? `<@${ticket.customerId}>` : '', ...roles.map((id) => `<@&${id}>`)].filter(Boolean).join(' ');
+      const closing = ['delivered', 'closed'].includes(stage) && cfg?.ticket?.closeAction !== 'lock' ? (cfg?.ticket?.closeDelaySeconds ?? 30) : null;
+      const embed = ui.stageCard(stage, { code: orderCode(channel, ticket), customerId: ticket.customerId, at: Math.floor(Date.now() / 1000), deleteInSeconds: closing, ...data });
+      const payload = { embeds: [embed], allowedMentions: pings ? { users: customer ? [ticket.customerId] : [], roles } : noMentions };
+      if (pings) payload.content = pings;
+      const sent = await channel.send(payload);
+      const previous = ticket.stageMsgId;
+      ticket.stageMsgId = STAGE_KEPT.has(stage) ? null : sent.id;
+      if (previous && previous !== sent.id) await deleteOwnMessage(channel, previous);
+    } catch (e) { logger.warn('could not post a stage card', { error: e }); }
   }
 
   // ------------------------------------------------------------------ ordering: details -> Roblox lookup -> confirmation -> ticket
@@ -280,7 +317,7 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
       ticket.status = TICKET_STATUS.AWAITING_PAYMENT;
       await control.edit(ui.ticketMessage(ticket));
       await channel.setTopic(encodeTopic({ customerId, serviceId: draft.serviceId, messageId: control.id })).catch((e) => logger.warn('could not save control message id', { error: e }));
-      await logEvent(ticket, `Order submitted by <@${customerId}>${profile ? ` for Roblox account **${profile.name}** (ID ${profile.id}), confirmed by the customer` : ''}. Status: ${TICKET_STATUS.AWAITING_PAYMENT}.`);
+      await postStage(ticket, 'created', { thumbnailUrl: profile?.avatarUrl ?? null });
     } catch (e) {
       logger.error('ticket creation failed', { error: e });
       if (ticket.channelId) runtime.tickets.delete(ticket.channelId);
@@ -397,7 +434,6 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
         throw e;
       }
       if (previousFlow.methodMsgId) await channel.messages.fetch(previousFlow.methodMsgId).then((m) => m.delete()).catch(() => {});
-      await logEvent(ticket, `<@${ticket.customerId}> chose the payment method **${method.label}**.`);
       return await interaction.editReply({ content: `Payment method: **${method.label}**. Follow the instructions posted in this channel, then upload your payment proof here and press Submit Payment Proof.`, components: [] });
     } catch (e) {
       logger.error('could not set the payment method', { error: e });
@@ -452,8 +488,7 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
         logger.error('could not save the payment proof submission', { error: e });
         return await interaction.editReply({ content: 'Could not save your submission. Nothing was changed; please try again.' });
       }
-      await logEvent(ticket, `Payment proof submitted by <@${ticket.customerId}> via **${ticket.flow.methodLabel ?? ticket.flow.methodId}**. Status: ${TICKET_STATUS.PROOF_SUBMITTED}. The payment is not verified.`);
-      await notify(ticket, `Payment proof submitted: ${linkToMessage(ticket, proof.id)} — staff, please review it.`, { staff: true });
+      await postStage(ticket, 'proof', { methodLabel: ticket.flow.methodLabel ?? ticket.flow.methodId, proofUrl: linkToMessage(ticket, proof.id) });
       return await interaction.editReply({ content: 'Your payment proof was submitted. It is NOT confirmed yet: staff will review it and you will be told the result here.' });
     } finally {
       ticket.busy = false;
@@ -462,7 +497,7 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
 
   // ------------------------------------------------------------------ staff steps
   /** Move a ticket to its next stage. The new status is claimed synchronously so a second click sees it; a failed save is undone. */
-  async function transition(interaction, ticket, { from, to, mutate, history, tell = null }) {
+  async function transition(interaction, ticket, { from, to, mutate, history, tell = null, stage = null, silent = false }) {
     if (!from.includes(ticket.status) || ticket.resolution) { await say(interaction, 'That step is no longer available.'); return false; }
     const previous = { status: ticket.status, flow: { ...ticket.flow } };
     ticket.status = to;
@@ -474,8 +509,11 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
       await say(interaction, 'Could not update the ticket. Please try again.');
       return false;
     }
-    await logEvent(ticket, `${history} Status: ${ui.statusText(ticket)}.`);
-    if (tell) await notify(ticket, tell, { customer: true });
+    if (stage) await postStage(ticket, stage, { by: interaction.user?.id });
+    else if (!silent) {
+      await logEvent(ticket, `${history} Status: ${ui.statusText(ticket)}.`);
+      if (tell) await notify(ticket, tell, { customer: true });
+    }
     return true;
   }
 
@@ -514,31 +552,31 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
         if (ticket.flow.claimerId) return say(interaction, ticket.flow.claimerId === actor.userId ? 'You already claimed this order.' : `This order was already claimed by <@${ticket.flow.claimerId}>.`);
         await transition(interaction, ticket, {
           from: [S.AWAITING_PAYMENT, S.PROOF_SUBMITTED, S.UNDER_REVIEW, S.AWAITING_FULFILLMENT, S.FULFILLING, S.ORDER_SUBMITTED], to: ticket.status, mutate: (f) => { f.claimerId = actor.userId; },
-          history: `${by} claimed the order.`,
+          history: `${by} claimed the order.`, silent: true, // the control message already shows who claimed it
         });
         return undefined;
       }
       case 'review': {
         const ok = await transition(interaction, ticket, {
           from: [S.PROOF_SUBMITTED], to: S.UNDER_REVIEW, mutate: (f) => { f.reviewerId = actor.userId; },
-          history: `${by} started reviewing the payment proof.`,
+          history: `${by} started reviewing the payment proof.`, stage: 'review',
         });
         if (ok && ticket.flow.proofMessageId) await interaction.followUp({ content: `Payment proof: ${linkToMessage(ticket, ticket.flow.proofMessageId)}`, flags: EPHEMERAL }).catch(() => {});
         return undefined;
       }
       case 'verify':
         if (!ticket.flow.proofMessageId) return say(interaction, 'There is no submitted payment proof to verify.');
-        await transition(interaction, ticket, {
+        if (await transition(interaction, ticket, {
           from: [S.UNDER_REVIEW], to: S.AWAITING_FULFILLMENT,
           history: `Payment verified by ${by}. Delivery has not happened yet.`,
-          tell: 'Your payment was verified. Staff will deliver your order next. It is not delivered yet.',
-        });
+          tell: 'Your payment was verified. Staff will deliver your order next. It is not delivered yet.', stage: 'verified',
+        })) await channelOf(ticket).then((c) => deleteOwnMessage(c, ticket.flow.methodMsgId)).catch(() => {}); // the payment instructions are no longer needed
         return undefined;
       case 'startful':
         await transition(interaction, ticket, {
           from: [S.AWAITING_FULFILLMENT], to: S.FULFILLING, mutate: (f) => { f.fulfillerId = actor.userId; },
           history: `${by} started fulfilling the order.`,
-          tell: 'Staff started delivering your order. It is not complete until staff mark it completed.',
+          tell: 'Staff started delivering your order. It is not complete until staff mark it completed.', stage: 'fulfilling',
         });
         return undefined;
       case 'reject':
@@ -566,9 +604,9 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
       const r = await resolution.decideAmbiguous(ticket, action);
       return r.ok ? undefined : say(interaction, 'Nothing to decide on this ticket.');
     }
+    ticket.resolvedBy = actor.userId; // shown on the Order Delivered card, which is posted once the record is stored
     const r = await resolution.begin(ticket, 'successful');
     if (!r.started) return say(interaction, r.reason === 'persist_failed' ? 'Could not save the result to the ticket. Nothing was recorded; please try again.' : 'This ticket is already being resolved.');
-    await logEvent(ticket, `Order marked completed (delivered) by ${by}.`);
     return undefined;
   }
 
@@ -605,15 +643,13 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
         logger.error('could not save the payment rejection', { error: e });
         return say(interaction, 'Could not save the rejection. Nothing was changed; please try again.');
       }
-      await logEvent(ticket, `Payment rejected by ${by}. Reason: ${reason} Status: ${ui.statusText(ticket)}.`);
-      await notify(ticket, `Your payment was rejected. Reason: ${reason}\nYou can send a correct payment and submit new proof, or ask staff for help.`, { customer: true });
+      await postStage(ticket, 'rejected', { by: actor.userId, reason });
       return interaction.editReply({ content: 'Payment rejected. The customer was told why and can submit new proof.' });
     }
 
     const r = await resolution.begin(ticket, 'failed');
     if (!r.started) return say(interaction, r.reason === 'persist_failed' ? 'Could not save the result to the ticket. Nothing was recorded; please try again.' : 'This ticket is already being resolved.');
-    await logEvent(ticket, `Order cancelled by ${by}. Reason: ${reason}`);
-    await notify(ticket, `Your order was cancelled. Reason: ${reason}`, { customer: true });
+    await postStage(ticket, 'cancelled', { by: actor.userId, reason, reference: r.referenceId });
     return interaction.editReply({ content: 'Order cancelled. The result is being saved.' });
   }
 
@@ -636,8 +672,7 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
     if (!canActAsStaff(actorOf(interaction), guildInfo, live, ticket, ACTION_SCOPE.fail, { allowOwnerSelfResolve })) return say(interaction, 'You cannot manage your own order. Another staff member must do this.');
     const r = await resolution.begin(ticket, 'failed');
     if (!r.started) return say(interaction, r.reason === 'persist_failed' ? 'Could not save the result to the ticket. Nothing was recorded; please try again.' : 'This ticket is already being resolved.');
-    await logEvent(ticket, `Order cancelled by the server owner <@${interaction.user.id}> (owner override). Reason: ${reason}`);
-    await notify(ticket, `Your order was cancelled. Reason: ${reason}`, { customer: true });
+    await postStage(ticket, 'cancelled', { by: interaction.user.id, reason, ownerOverride: true, reference: r.referenceId });
     return interaction.editReply({ content: 'Order cancelled. The result is being saved.' });
   }
 

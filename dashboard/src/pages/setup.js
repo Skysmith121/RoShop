@@ -29,7 +29,7 @@ export async function renderSetup(ctx, root, guild) {
   const body = h('div', { class: 'stack' }, loading('Checking the bot…'));
   const guide = stepper();
   guide.set(['active', 'todo', 'todo']);
-  root.append(shell({ me: ctx.me, guild, active: '/setup', content: [h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Set up your shop'), h('p', { class: 'muted' }, `Server: ${guild.name}`))), guide, body] }));
+  root.append(shell({ me: ctx.me, guild, active: '/setup', content: [h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Set up your shop'), h('p', { class: 'muted' }, `Server: ${guild.name}`)), h('a', { class: 'btn ghost', id: 'setup-help', href: '/docs#s4', target: '_blank', rel: 'noopener noreferrer' }, icon('info', { size: 16 }), 'Need help? Setup guide')), guide, body] }));
   const form = { shopName: guild.name.slice(0, 80), description: '' };
   const stillHere = () => body.isConnected;
 

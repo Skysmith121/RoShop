@@ -6,7 +6,7 @@
 // (Worker > Settings > Variables and Secrets).
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "roshop-dashboard",
+  "name": "roshop",
   "main": "worker/index.js",
   "compatibility_date": "2026-11-28",
   "compatibility_flags": ["nodejs_compat"],

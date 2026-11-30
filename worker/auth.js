@@ -118,6 +118,7 @@ export function createAuth({ config, db, vault, discord, logger, now = () => Dat
       try { return await fn(await token()); } catch (e) {
         if (!(e instanceof DiscordApiError)) throw e;
         if (e.kind === 'unauthorized') { await db.sessions.remove(session.hash); throw new HttpError(401, 'unauthenticated', 'Your Discord session ended. Please log in again.'); }
+        logger.warn('authorization check failed at discord', { kind: e.kind, status: e.status });
         throw new HttpError(503, 'authorization_unavailable', 'Could not confirm your current access with Discord. No protected data was loaded.');
       }
     };
@@ -138,15 +139,27 @@ export function createAuth({ config, db, vault, discord, logger, now = () => Dat
      */
     async function access(guildId, { any = [], ownerOnly = false, sensitive = false, config = null }) {
       let scopes = null;
+      let memberFailure = null;
       if (!ownerOnly) {
-        const m = await member(guildId);
-        if (m) {
-          const held = scopesFor({ isOwner: false, roleIds: Array.isArray(m.roles) ? m.roles : [], config });
-          if (hasAny(held, any)) scopes = held;
+        // The role lookup is only needed for people who are not the owner. If Discord cannot answer it (a missing
+        // `guilds.members.read` grant, a rate limit, a brief outage) that must not hide the owner's own live
+        // `owner` flag below, so the failure is remembered and only applies when the owner check does not pass.
+        try {
+          const m = await member(guildId);
+          if (m) {
+            const held = scopesFor({ isOwner: false, roleIds: Array.isArray(m.roles) ? m.roles : [], config });
+            if (hasAny(held, any)) scopes = held;
+          }
+        } catch (e) {
+          if (!(e instanceof HttpError) || e.code !== 'authorization_unavailable') throw e; // sessions ending (401) and anything else still stop here
+          memberFailure = e;
         }
       }
       if (!scopes) {
-        if (!(await isOwner(guildId))) throw new HttpError(403, 'forbidden', ownerOnly ? 'Only the server owner can do this.' : 'You do not have permission to do this.');
+        if (!(await isOwner(guildId))) {
+          if (memberFailure) throw memberFailure; // not provably the owner and roles unknown: fail closed, as before
+          throw new HttpError(403, 'forbidden', ownerOnly ? 'Only the server owner can do this.' : 'You do not have permission to do this.');
+        }
         scopes = new Set(SCOPES);
       }
       if (sensitive) requireRecent();
@@ -171,6 +184,7 @@ export function createAuth({ config, db, vault, discord, logger, now = () => Dat
     if (!t) throw new HttpError(401, 'unauthenticated', 'Please log in again.');
     try { return await discord.listGuilds(t); } catch (e) {
       if (e instanceof DiscordApiError && e.kind === 'unauthorized') { await db.sessions.remove(session.hash); throw new HttpError(401, 'unauthenticated', 'Your Discord session ended. Please log in again.'); }
+      logger.warn('guild list failed at discord', { kind: e.kind, status: e.status });
       throw new HttpError(503, 'authorization_unavailable', 'Could not confirm your current access with Discord. No protected data was loaded.');
     }
   }

@@ -1,6 +1,7 @@
 // Wires the bot together. The Discord client and discord.js module are injected so the whole
 // application can be exercised in tests without the real library or network.
 
+import { TICKET_STATUS } from '../shared/constants.js';
 import { createRequesterAuthorizer } from './authz.js';
 import { createDashboardClient } from './dashboardClient.js';
 import { registerCommands } from './discord/commands.js';
@@ -111,7 +112,16 @@ export function createBotApp({ config, djs, client, logger, fetchImpl = globalTh
     client.on(E.Invalidated, () => { logger.error('discord session invalidated; exiting so the host restarts the bot'); onFatal(); });
     client.on(E.InteractionCreate, onInteraction);
     // A ticket channel deleted by hand (not by the bot) must stop counting as an open order.
-    client.on(E.ChannelDelete, (channel) => { if (channel?.id && runtime.tickets.has(channel.id)) runtime.tickets.delete(channel.id); });
+    // It is also marked closed so any handler still holding it sees a closed ticket. A resolution that has not been stored yet is
+    // left to finish its retries, so a decided transaction is never lost; otherwise its retry timer is cleared.
+    client.on(E.ChannelDelete, (channel) => {
+      const ticket = channel?.id ? runtime.tickets.get(channel.id) : null;
+      if (!ticket) return;
+      const pending = ticket.resolution && !ticket.resolution.done;
+      if (!pending && ticket.retryTimer) { (timers?.clearTimeout ?? clearTimeout)(ticket.retryTimer); ticket.retryTimer = null; }
+      ticket.status = TICKET_STATUS.CLOSED;
+      runtime.tickets.delete(channel.id);
+    });
   }
 
   /**

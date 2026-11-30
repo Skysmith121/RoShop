@@ -97,6 +97,15 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
   const resolution = createResolutionManager({ backend: { record: (p) => dashboard.recordTransaction(p) }, store, closer, logger, timers });
 
   // ------------------------------------------------------------------ ordering
+  /** A short, safe hint about why a Discord call failed, shown only to the person who pressed the button. */
+  const reasonOf = (e) => {
+    if (e?.code === 50013 || e?.code === 50001) return ' (the bot is missing a permission in this server)';
+    if (e?.code) return ` (Discord error ${e.code})`;
+    if (e?.status) return ` (HTTP ${e.status})`;
+    if (e && e.constructor === Error && /^(download failed|bad size|payment channel missing)/.test(e.message)) return ` (${e.message})`;
+    return e?.name && e.name !== 'Error' ? ` (${e.name})` : '';
+  };
+
   async function startOrder(interaction, serviceId) {
     const config = await shopConfig(interaction.guildId);
     const service = config?.services.find((s) => s.id === serviceId && s.enabled);
@@ -170,7 +179,7 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
       logger.error('ticket creation failed', { error: e });
       if (ticket.channelId) runtime.tickets.delete(ticket.channelId);
       if (channel) await channel.delete('RoShop: ticket creation failed').catch(() => {});
-      return say(interaction, 'Sorry, your ticket could not be created. Please try again in a moment.');
+      return say(interaction, `Sorry, your ticket could not be created. Please try again in a moment.${reasonOf(e)}`);
     }
     // Best effort, single attempt: a notification problem never affects the order.
     Promise.resolve(dashboard.sendEvent?.({ type: 'order_created', guildId: interaction.guildId, serviceId, channelId: channel.id })).catch(() => {});
@@ -303,7 +312,7 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
     } catch (e) {
       logger.error('qr upload failed', { error: e });
       if (posted) await posted.delete().catch(() => {});
-      return interaction.editReply({ content: 'Could not save the QR code. Nothing was changed; please try again.' });
+      return interaction.editReply({ content: `Could not save the QR code. Nothing was changed; please try again.${reasonOf(e)}` });
     }
     const previous = method.qr;
     method.qr = { channelId: posted.channelId ?? config.ticket.paymentChannelId, messageId: posted.id };

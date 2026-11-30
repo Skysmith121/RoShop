@@ -213,7 +213,7 @@ export function validateOrder(service, raw) {
       if (field.min !== undefined && n < field.min) { errors[field.id] = `${field.label} must be at least ${field.min}.`; continue; }
       if (field.max !== undefined && n > field.max) { errors[field.id] = `${field.label} must be at most ${field.max}.`; continue; }
     } else if (field.type === 'roblox_username') {
-      if (!/^[A-Za-z0-9_]{3,20}$/.test(given)) { errors[field.id] = `${field.label} must be 3-20 letters, numbers or underscores.`; continue; }
+      if (!/^[A-Za-z0-9_]{3,35}$/.test(given)) { errors[field.id] = `${field.label} must be 3-35 letters, numbers or underscores.`; continue; }
     } else {
       const min = field.min ?? 0;
       const max = field.max ?? (field.style === 'paragraph' ? 1000 : 200);

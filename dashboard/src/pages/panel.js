@@ -16,11 +16,20 @@ export async function renderPanel(ctx, root, guild) {
   let discordError = null;
   let channelId = '';
   const messages = h('div', {});
-  // Which order-form fields are expanded. Keyed by the field object, so it survives redraws and re-ordering; fields start collapsed.
+  // Which services and which order-form fields are expanded. Keyed by the object, so it survives redraws and re-ordering.
+  // Fields start collapsed; a service starts expanded only when it is the only one.
   const openFields = new WeakSet();
-  const openPositions = () => cfg.services.flatMap((s, si) => (s.fields ?? []).map((f, fi) => (openFields.has(f) ? `${si}:${fi}` : null))).filter(Boolean);
-  // After a save the config is replaced by the server's copy (new objects): re-open the fields that were open, by position.
-  const replaceConfig = (next) => { const keys = openPositions(); cfg = next; for (const k of keys) { const [si, fi] = k.split(':').map(Number); const f = cfg.services[si]?.fields?.[fi]; if (f) openFields.add(f); } };
+  const openServices = new WeakSet();
+  const openPositions = () => cfg.services.flatMap((s, si) => [openServices.has(s) ? `s:${si}` : null, ...(s.fields ?? []).map((f, fi) => (openFields.has(f) ? `f:${si}:${fi}` : null))]).filter(Boolean);
+  // After a save the config is replaced by the server's copy (new objects): re-open what was open, by position.
+  const replaceConfig = (next) => {
+    const keys = openPositions(); cfg = next;
+    for (const k of keys) {
+      const [kind, si, fi] = k.split(':'); const svc = cfg.services[Number(si)];
+      if (kind === 's' && svc) openServices.add(svc);
+      else if (svc?.fields?.[Number(fi)]) openFields.add(svc.fields[Number(fi)]);
+    }
+  };
 
   try {
     const shop = await api('GET', `/api/guilds/${guild.id}/shop`);
@@ -29,6 +38,7 @@ export async function renderPanel(ctx, root, guild) {
     try { discord = await api('GET', `/api/guilds/${guild.id}/discord`); } catch (e) { discordError = e; }
   } catch (e) { setChildren(content, errorBanner(e)); return; }
 
+  if (cfg.services.length === 1) openServices.add(cfg.services[0]);
   const showError = (e) => setChildren(messages, errorBanner(e));
   const canEdit = can(guild, 'settings.edit');
   const canPublish = can(guild, 'panel.publish');
@@ -70,15 +80,17 @@ export async function renderPanel(ctx, root, guild) {
   }
 
   function serviceEditor(svc, i) {
-    return h('div', { class: 'svc', 'data-service': i },
-      h('div', { class: 'svc-head' }, h('h3', {}, svc.name || 'Untitled service'),
+    const title = h('h3', {}, svc.name || 'Untitled service');
+    // The header row is always visible, so a service can be enabled, reordered or deleted without opening it.
+    return h('details', { class: 'svc', 'data-service': i, open: openServices.has(svc), ontoggle: (e) => { if (e.target.open) openServices.add(svc); else openServices.delete(svc); } },
+      h('summary', { class: 'svc-head' }, title,
         checkbox('Enabled', svc.enabled, (v) => { svc.enabled = v; draw(); }),
         h('button', { class: 'btn small ghost', title: 'Move up', onclick: () => { move(cfg.services, i, -1); draw(); } }, '↑'),
         h('button', { class: 'btn small ghost', title: 'Move down', onclick: () => { move(cfg.services, i, 1); draw(); } }, '↓'),
         h('button', { class: 'btn small danger', onclick: () => { cfg.services.splice(i, 1); draw(); } }, 'Delete')),
       h('div', { class: 'svc-body stack' },
         h('div', { class: 'form-grid' },
-          field('Service name', textInput(svc.name, (v) => { svc.name = v; }, { maxlength: 80, 'data-role': 'service-name' })),
+          field('Service name', textInput(svc.name, (v) => { svc.name = v; title.textContent = v || 'Untitled service'; }, { maxlength: 80, 'data-role': 'service-name' })),
           field('Price text', textInput(svc.priceText, (v) => { svc.priceText = v; }, { maxlength: 60, placeholder: '₱350 per 1,000 Robux' }), 'Shown to customers. Staff confirm the real price.')),
         field('Description', textArea(svc.description, (v) => { svc.description = v; }, { maxlength: 300 })),
         h('div', {}, h('h3', {}, 'Order form'), h('p', { class: 'faint' }, 'Up to 5 fields; Discord limits order forms to 5 inputs.'),
@@ -120,7 +132,7 @@ export async function renderPanel(ctx, root, guild) {
         h('div', { class: 'row' }, pubBtn, cfg.panel ? h('span', { class: 'pill ok' }, 'Published') : h('span', { class: 'pill mute' }, 'Not published'))),
       h('h2', {}, 'Services'),
       cfg.services.length === 0 ? h('div', { class: 'card empty' }, 'No services yet. Add one so customers have something to order.') : cfg.services.map(serviceEditor),
-      h('div', { class: 'row' }, h('button', { class: 'btn ghost', id: 'add-service', disabled: cfg.services.length >= 25, onclick: () => { const ns = newService(); ns.fields.forEach((f) => openFields.add(f)); cfg.services.push(ns); draw(); } }, 'Add service'), saveBtn),
+      h('div', { class: 'row' }, h('button', { class: 'btn ghost', id: 'add-service', disabled: cfg.services.length >= 25, onclick: () => { const ns = newService(); openServices.add(ns); ns.fields.forEach((f) => openFields.add(f)); cfg.services.push(ns); draw(); } }, 'Add service'), saveBtn),
       h('h2', {}, 'Preview'), preview());
   }
   draw();

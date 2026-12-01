@@ -214,6 +214,13 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 .svc-head h3 { margin: 0; flex: 1; min-width: 8rem; } .svc-body { padding: 1.1rem; }
 .fieldrow { border: 1px solid var(--line); border-radius: var(--r-md); padding: .8rem; margin-top: .7rem; background: var(--surface-2); }
 .fieldrow .actions { display: flex; gap: .3rem; justify-content: flex-end; }
+/* a service is collapsible too: its header row stays visible */
+.svc > summary.svc-head { cursor: pointer; list-style: none; }
+.svc > summary.svc-head::-webkit-details-marker { display: none; }
+.svc > summary.svc-head::before { content: '▸'; color: var(--text-3); transition: transform .15s; flex: none; }
+.svc[open] > summary.svc-head::before { transform: rotate(90deg); }
+.svc:not([open]) > summary.svc-head { border-bottom: 0; }
+@media (prefers-reduced-motion: reduce) { .svc > summary.svc-head::before { transition: none; } }
 /* order-form fields are collapsible: the summary row stays visible, the editor opens under it */
 .fieldrow > summary { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; cursor: pointer; list-style: none; border-radius: var(--r-sm); }
 .fieldrow > summary::-webkit-details-marker { display: none; }

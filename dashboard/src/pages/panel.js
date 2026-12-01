@@ -16,6 +16,11 @@ export async function renderPanel(ctx, root, guild) {
   let discordError = null;
   let channelId = '';
   const messages = h('div', {});
+  // Which order-form fields are expanded. Keyed by the field object, so it survives redraws and re-ordering; fields start collapsed.
+  const openFields = new WeakSet();
+  const openPositions = () => cfg.services.flatMap((s, si) => (s.fields ?? []).map((f, fi) => (openFields.has(f) ? `${si}:${fi}` : null))).filter(Boolean);
+  // After a save the config is replaced by the server's copy (new objects): re-open the fields that were open, by position.
+  const replaceConfig = (next) => { const keys = openPositions(); cfg = next; for (const k of keys) { const [si, fi] = k.split(':').map(Number); const f = cfg.services[si]?.fields?.[fi]; if (f) openFields.add(f); } };
 
   try {
     const shop = await api('GET', `/api/guilds/${guild.id}/shop`);
@@ -30,7 +35,7 @@ export async function renderPanel(ctx, root, guild) {
   async function save() {
     clear(messages);
     const r = await api('PUT', `/api/guilds/${guild.id}/shop`, { config: cfg });
-    cfg = { ...r.config };
+    replaceConfig({ ...r.config });
     const notes = [];
     if (r.panelStale) notes.push(banner('warn', 'Saved. The published panel was not updated because you do not have permission to publish it. Someone with that permission can update it.'));
     if (r.panelUpdateQueued) notes.push(banner('info', 'Saved. The bot is updating the published panel.'));
@@ -43,21 +48,25 @@ export async function renderPanel(ctx, root, guild) {
 
   function fieldEditor(svc, f, i) {
     const numeric = f.type === 'integer' || f.type === 'decimal';
-    return h('div', { class: 'fieldrow', 'data-field': i },
+    const typeLabel = TYPES.find(([id]) => id === f.type)?.[1] ?? f.type;
+    const title = h('span', { class: 'f-title' }, f.label || 'Untitled field');
+    const meta = h('span', { class: 'f-meta' }, `${typeLabel} · ${f.required ? 'Required' : 'Optional'}`);
+    const setMeta = () => { meta.textContent = `${typeLabel} · ${f.required ? 'Required' : 'Optional'}`; };
+    // The summary row is always visible, so a field can be reordered or removed without opening it.
+    return h('details', { class: 'fieldrow', 'data-field': i, open: openFields.has(f), ontoggle: (e) => { if (e.target.open) openFields.add(f); else openFields.delete(f); } },
+      h('summary', {}, h('span', { class: 'f-name' }, title, meta),
+        h('div', { class: 'actions' },
+          h('button', { class: 'btn small ghost', title: 'Move up', onclick: () => { move(svc.fields, i, -1); draw(); } }, '↑'),
+          h('button', { class: 'btn small ghost', title: 'Move down', onclick: () => { move(svc.fields, i, 1); draw(); } }, '↓'),
+          h('button', { class: 'btn small danger', onclick: () => { svc.fields.splice(i, 1); draw(); }, disabled: svc.fields.length <= 1 }, 'Remove'))),
       h('div', { class: 'form-grid' },
-        field('Label', textInput(f.label, (v) => { f.label = v; }, { maxlength: 45, 'data-role': 'field-label' })),
+        field('Label', textInput(f.label, (v) => { f.label = v; title.textContent = v || 'Untitled field'; }, { maxlength: 45, 'data-role': 'field-label' })),
         field('Type', select(TYPES, f.type, (v) => { f.type = v; if (v !== 'text') f.style = 'short'; draw(); })),
         f.type === 'text' ? field('Size', select([['short', 'One line'], ['paragraph', 'Paragraph']], f.style, (v) => { f.style = v; })) : null,
         field(numeric ? 'Minimum value' : 'Minimum length', numberInput(f.min, (v) => { if (v === undefined) delete f.min; else f.min = v; }, { min: 0 })),
         field(numeric ? 'Maximum value' : 'Maximum length', numberInput(f.max, (v) => { if (v === undefined) delete f.max; else f.max = v; }, { min: 0 })),
         field('Placeholder', textInput(f.placeholder, (v) => { f.placeholder = v; }, { maxlength: 100 }))),
-      h('div', { class: 'row' },
-        checkbox('Customer must fill this in', f.required, (v) => { f.required = v; }),
-        h('span', { class: 'spacer' }),
-        h('div', { class: 'actions' },
-          h('button', { class: 'btn small ghost', title: 'Move up', onclick: () => { move(svc.fields, i, -1); draw(); } }, '↑'),
-          h('button', { class: 'btn small ghost', title: 'Move down', onclick: () => { move(svc.fields, i, 1); draw(); } }, '↓'),
-          h('button', { class: 'btn small danger', onclick: () => { svc.fields.splice(i, 1); draw(); }, disabled: svc.fields.length <= 1 }, 'Remove'))));
+      h('div', { class: 'row' }, checkbox('Customer must fill this in', f.required, (v) => { f.required = v; setMeta(); })));
   }
 
   function serviceEditor(svc, i) {
@@ -74,7 +83,7 @@ export async function renderPanel(ctx, root, guild) {
         field('Description', textArea(svc.description, (v) => { svc.description = v; }, { maxlength: 300 })),
         h('div', {}, h('h3', {}, 'Order form'), h('p', { class: 'faint' }, 'Up to 5 fields; Discord limits order forms to 5 inputs.'),
           svc.fields.map((f, j) => fieldEditor(svc, f, j)),
-          h('div', { class: 'row' }, h('button', { class: 'btn small ghost', onclick: () => { svc.fields.push(newField()); draw(); }, disabled: svc.fields.length >= 5 }, 'Add field')))));
+          h('div', { class: 'row' }, h('button', { class: 'btn small ghost', onclick: () => { const nf = newField(); openFields.add(nf); svc.fields.push(nf); draw(); }, disabled: svc.fields.length >= 5 }, 'Add field')))));
   }
 
   function preview() {
@@ -94,10 +103,10 @@ export async function renderPanel(ctx, root, guild) {
     pubBtn.addEventListener('click', () => withBusy(pubBtn, async () => {
       clear(messages);
       try {
-        if (canEdit) { const saved = await api('PUT', `/api/guilds/${guild.id}/shop`, { config: cfg }); cfg = { ...saved.config }; }
+        if (canEdit) { const saved = await api('PUT', `/api/guilds/${guild.id}/shop`, { config: cfg }); replaceConfig({ ...saved.config }); }
         const task = await runQueued({ guildId: guild.id, box: messages, working: 'Publishing the panel.', start: () => api('POST', `/api/guilds/${guild.id}/panel/publish`, { channelId }) });
         if (!task) return;
-        cfg = (await api('GET', `/api/guilds/${guild.id}/shop`)).config;
+        replaceConfig((await api('GET', `/api/guilds/${guild.id}/shop`)).config);
         toast('Panel published');
         draw();
       } catch (e) { showError(e); }
@@ -111,7 +120,7 @@ export async function renderPanel(ctx, root, guild) {
         h('div', { class: 'row' }, pubBtn, cfg.panel ? h('span', { class: 'pill ok' }, 'Published') : h('span', { class: 'pill mute' }, 'Not published'))),
       h('h2', {}, 'Services'),
       cfg.services.length === 0 ? h('div', { class: 'card empty' }, 'No services yet. Add one so customers have something to order.') : cfg.services.map(serviceEditor),
-      h('div', { class: 'row' }, h('button', { class: 'btn ghost', id: 'add-service', disabled: cfg.services.length >= 25, onclick: () => { cfg.services.push(newService()); draw(); } }, 'Add service'), saveBtn),
+      h('div', { class: 'row' }, h('button', { class: 'btn ghost', id: 'add-service', disabled: cfg.services.length >= 25, onclick: () => { const ns = newService(); ns.fields.forEach((f) => openFields.add(f)); cfg.services.push(ns); draw(); } }, 'Add service'), saveBtn),
       h('h2', {}, 'Preview'), preview());
   }
   draw();

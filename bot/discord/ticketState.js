@@ -40,14 +40,21 @@ export function decodeTopic(topic) {
 export const emptyFlow = () => ({ methodId: null, methodMsgId: null, proofMessageId: null, usedProofIds: [], reviewerId: null, fulfillerId: null, claimerId: null, rejections: 0 });
 const MAX_USED_PROOFS = 5;
 
+// Once the payment is verified there is no way back to the payment steps, so the payment method, its instructions message and the
+// proof bookkeeping (pm, pmm, pf, pu) are no longer needed to recover the ticket and are left out to keep the footer short.
+// decodeFooter still reads them from tickets written before this (or at an earlier stage).
+const PAST_PAYMENT = new Set([TICKET_STATUS.AWAITING_FULFILLMENT, TICKET_STATUS.FULFILLING, TICKET_STATUS.CLOSED]);
+
 /** resolution: { referenceId, processedAt, outcome, ambiguous?, force? } or null; flow: see emptyFlow */
 export function encodeFooter({ status, resolution = null, flow = null }) {
   const parts = ['RoShop ticket', `st=${STATUS_ORDER.indexOf(status)}`];
   if (flow) {
-    if (flow.methodId) parts.push(`pm=${flow.methodId}`);
-    if (flow.methodMsgId) parts.push(`pmm=${flow.methodMsgId}`);
-    if (flow.proofMessageId) parts.push(`pf=${flow.proofMessageId}`);
-    if (flow.usedProofIds?.length) parts.push(`pu=${flow.usedProofIds.slice(-MAX_USED_PROOFS).join(',')}`);
+    if (!PAST_PAYMENT.has(normalizeStatus(status))) {
+      if (flow.methodId) parts.push(`pm=${flow.methodId}`);
+      if (flow.methodMsgId) parts.push(`pmm=${flow.methodMsgId}`);
+      if (flow.proofMessageId) parts.push(`pf=${flow.proofMessageId}`);
+      if (flow.usedProofIds?.length) parts.push(`pu=${flow.usedProofIds.slice(-MAX_USED_PROOFS).join(',')}`);
+    }
     if (flow.reviewerId) parts.push(`rv=${flow.reviewerId}`);
     if (flow.fulfillerId) parts.push(`fu=${flow.fulfillerId}`);
     if (flow.claimerId) parts.push(`cl=${flow.claimerId}`);

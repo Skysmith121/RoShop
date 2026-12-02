@@ -4,7 +4,7 @@ import { visibleSections } from './components/shell.js';
 import { renderLogin } from './pages/login.js';
 import { renderGuilds } from './pages/guilds.js';
 import { renderSetup } from './pages/setup.js';
-import { renderOverview } from './pages/overview.js';
+import { renderHome } from './pages/home.js';
 import { renderTransactions } from './pages/transactions.js';
 import { renderPanel } from './pages/panel.js';
 import { renderSettings } from './pages/settings.js';
@@ -33,7 +33,7 @@ function route() {
   return { parts: path.split('/').filter(Boolean), query: new URLSearchParams(qs ?? '') };
 }
 
-const PAGES = { '': renderOverview, setup: renderSetup, transactions: renderTransactions, panel: renderPanel, settings: renderSettings, webhooks: renderWebhooks, access: renderAccess };
+const PAGES = { '': renderHome, setup: renderSetup, transactions: renderTransactions, panel: renderPanel, settings: renderSettings, webhooks: renderWebhooks, access: renderAccess };
 
 // Each render builds into its own detached view and is swapped in only if no newer render started,
 // so overlapping renders (for example a logout plus a hash change) can never duplicate the page.

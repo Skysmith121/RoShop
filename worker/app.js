@@ -44,6 +44,7 @@ export function createWorkerApp({ config, db, vault, discord, auth, notifier, lo
   internal.add('GET', '/internal/shops/:guild', (c) => bot.getShop(c.params.guild));
   internal.add('POST', '/internal/payment-qr', (c) => bot.savePaymentQr(c.body));
   internal.add('POST', '/internal/queue/claim', (c) => bot.claim(c.body));
+  internal.add('POST', '/internal/heartbeat', (c) => bot.heartbeat(c.body));
   internal.add('POST', '/internal/queue/:id/ack', (c) => bot.ack(c.params.id, c.body));
   internal.add('POST', '/internal/queue/:id/extend', (c) => bot.extend(c.params.id, c.body));
   internal.add('POST', '/internal/snapshots', (c) => bot.snapshot(c.body));

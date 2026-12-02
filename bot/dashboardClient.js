@@ -56,6 +56,14 @@ export function createDashboardClient({ baseUrl, secret, fetchImpl = globalThis.
       return { tasks: json.tasks, nextPollMs: Number(json.nextPollMs) || 30_000 };
     },
 
+    /** The bot's periodic sign of life. Never throws; true when the dashboard recorded it. */
+    async heartbeat({ discordState = null, botVersion = null } = {}) {
+      try {
+        const { httpStatus } = await call('POST', '/internal/heartbeat', { discordState, botVersion }, 10_000);
+        return httpStatus === 200;
+      } catch { return false; }
+    },
+
     /** Report a task outcome. Retries transient failures; { lost: true } means another holder owns the task now. */
     async ack(taskId, body) {
       let last;

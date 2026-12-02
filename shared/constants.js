@@ -107,6 +107,10 @@ export const BACKOFF_CAP_MS = 5 * MINUTE;
 export const POLL_IDLE_MS = 30_000;
 export const POLL_ACTIVE_MS = 3_000;
 export const ACTIVE_WINDOW_MS = 2 * MINUTE;
+// The bot reports a heartbeat this often (even while Discord is down). The dashboard calls the bot offline when the last one is older
+// than BOT_STALE_MS: three missed beats, which also matches the 90 s the dashboard has always used for "bot online".
+export const BOT_HEARTBEAT_MS = 30_000;
+export const BOT_STALE_MS = 90_000;
 export const NONCE_TTL_MS = 2 * MAX_CLOCK_SKEW_MS;
 
 export const EVENT_TYPES = Object.freeze(['order_created', 'transaction_resolved']);

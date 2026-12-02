@@ -11,6 +11,7 @@ import { createTicketService } from './discord/tickets.js';
 import { createUi } from './discord/ui.js';
 import { createWebhookService } from './discord/webhooks.js';
 import { createRobloxClient } from './roblox.js';
+import { createHeartbeat } from './heartbeat.js';
 import { createQueueWorker } from './queueWorker.js';
 import { createRuntime } from './runtime.js';
 import { createBotServer } from './server.js';
@@ -56,6 +57,7 @@ export function createBotApp({ config, djs, client, logger, fetchImpl = globalTh
     ensure_webhook: (p) => webhooks.ensure(p),
     remove_webhook: (p) => webhooks.remove(p),
   };
+  const heartbeat = createHeartbeat({ dashboard, runtime, logger, config, ...(timers?.setInterval ? { timers } : {}) });
   const queue = createQueueWorker({ dashboard, runtime, handlers, authz, logger, config, sleep, ...(timers?.setInterval ? { timers } : {}) });
 
   /** Load every registered shop from the dashboard, retrying while it is unreachable. */
@@ -129,6 +131,7 @@ export function createBotApp({ config, djs, client, logger, fetchImpl = globalTh
    * 'disallowed_intents' when Discord refuses the Message Content intent (the caller restarts without it).
    */
   async function login() {
+    if (background) heartbeat.start(); // before Discord is even connected, so the dashboard can tell "starting" from "offline"
     for (let attempt = 0; !stopping; attempt += 1) {
       try {
         await client.login(config.discordToken);
@@ -149,10 +152,11 @@ export function createBotApp({ config, djs, client, logger, fetchImpl = globalTh
     stopping = true;
     for (const i of intervals) clearIntervalFn(i);
     intervals = [];
+    heartbeat.stop();
     snapshots.stop();
     tickets.resolution.stopTimers([...runtime.tickets.values()]);
     await Promise.allSettled([queue.stop(), client.destroy?.(), server.close()]);
   }
 
-  return { runtime, server, tickets, guilds, dashboard, queue, snapshots, webhooks, authz, attach, login, loadShops, afterReady, afterResume, stop, onInteraction };
+  return { runtime, server, tickets, guilds, dashboard, heartbeat, queue, snapshots, webhooks, authz, attach, login, loadShops, afterReady, afterResume, stop, onInteraction };
 }

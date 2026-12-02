@@ -1,6 +1,7 @@
 // The signed API the Discord bot calls (the Worker never calls the bot).
 // Every request is HMAC-signed, fresh (timestamp window) and one-time (nonce stored in D1).
 
+import { BOT_DISCORD_STATES } from '../shared/botStatus.js';
 import { NONCE_TTL_MS, POLL_ACTIVE_MS, POLL_IDLE_MS, SIGNATURE_HEADERS, TASK_POLICY, TASK_TYPES } from '../shared/constants.js';
 import { createDefaultConfig, validateEventPayload, validateSnapshotPayload, validateTaskPayload, validateTransactionPayload, WEBHOOK_TOKEN_RE } from '../shared/validation.js';
 import { ITEM_ID_RE, REFERENCE_ID_RE, SNOWFLAKE_RE, TASK_ID_RE } from '../shared/ids.js';
@@ -72,6 +73,16 @@ export function createBotApi({ db, config, vault, notifier, logger, now = () => 
     const tasks = await db.tasks.claim({ limit });
     const busy = tasks.length > 0 || (await db.tasks.isBusy());
     return jsonResponse(200, { tasks, nextPollMs: busy ? POLL_ACTIVE_MS : POLL_IDLE_MS });
+  }
+
+  /**
+   * The bot's periodic sign of life, sent whether or not Discord is connected. The Worker stamps it with ITS OWN clock (UTC) and
+   * overwrites the single heartbeat row: nothing accumulates. No Discord call is made here.
+   */
+  async function heartbeat(body) {
+    const discordState = BOT_DISCORD_STATES.includes(body?.discordState) ? body.discordState : null;
+    await db.snapshots.touchHeartbeat({ discordState, botVersion: typeof body?.botVersion === 'string' ? body.botVersion.slice(0, 40) : null });
+    return jsonResponse(200, { ok: true });
   }
 
   async function extend(taskId, body) {
@@ -147,5 +158,5 @@ export function createBotApi({ db, config, vault, notifier, logger, now = () => 
     return jsonResponse(202, { ok: true }); // accepted; delivery is best effort and never reported back as an error
   }
 
-  return { authenticate, recordTransaction, listShops, getShop, savePaymentQr, claim, extend, ack, snapshot, event, TASK_TYPES, TASK_POLICY, validateTaskPayload, ArchiveError };
+  return { authenticate, recordTransaction, listShops, getShop, savePaymentQr, claim, heartbeat, extend, ack, snapshot, event, TASK_TYPES, TASK_POLICY, validateTaskPayload, ArchiveError };
 }

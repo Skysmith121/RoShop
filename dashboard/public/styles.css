@@ -402,3 +402,23 @@ dialog::backdrop { background: rgba(2, 6, 18, .6); backdrop-filter: blur(3px); }
 }
 .lp-more { text-align: center; margin: 1.4rem 0 0; }
 .lp-more a { display: inline-flex; align-items: center; gap: .4rem; font-weight: 600; }
+
+/* Home */
+.home-welcome { padding: 1.4rem 1.5rem; border: 1px solid var(--line); border-radius: var(--r-lg); background: linear-gradient(135deg, var(--surface-2), var(--surface)); box-shadow: var(--shadow); }
+.home-welcome h1 { margin: 0 0 .3rem; }
+.home-welcome p { margin: 0; }
+.bot-strip { --tone: var(--text-3); display: flex; align-items: center; gap: .4rem 1.3rem; padding: .5rem .9rem; border: 1px solid var(--line-soft); border-left: 3px solid var(--tone); border-radius: var(--r-md); background: var(--surface); font-size: .85rem; overflow-x: auto; white-space: nowrap; }
+.bot-strip[data-tone="online"] { --tone: var(--ok); }
+.bot-strip[data-tone="degraded"] { --tone: var(--warn); }
+.bot-strip[data-tone="offline"] { --tone: var(--bad); }
+.bot-strip[data-tone="unavailable"], .bot-strip[data-tone="pending"] { --tone: var(--text-3); }
+.bs-dot { width: .6rem; height: .6rem; border-radius: 50%; background: var(--tone); flex: none; }
+.bs-item { display: inline-flex; align-items: baseline; gap: .4rem; }
+.bs-label { color: var(--text-3); }
+.bs-value { font-weight: 600; }
+.bs-item:first-of-type .bs-value { color: var(--tone); }
+.home-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 1rem; }
+.home-card { display: flex; gap: .9rem; align-items: flex-start; padding: 1.05rem 1.15rem; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); color: inherit; text-decoration: none; box-shadow: var(--shadow); transition: border-color .15s, transform .15s; }
+.home-card:hover, .home-card:focus-visible { border-color: var(--brand); transform: translateY(-1px); }
+.home-card p { margin: .2rem 0 0; font-size: .88rem; }
+@media (prefers-reduced-motion: reduce) { .home-card { transition: none; } .home-card:hover { transform: none; } }

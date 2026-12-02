@@ -22,7 +22,7 @@ export const can = (guild, ...scopes) => scopes.some((s) => guild.scopes?.includ
 
 // [path, label, visible(guild), icon]
 const SECTIONS = [
-  ['', 'Overview', (g) => can(g, 'view'), 'overview'],
+  ['', 'Home', (g) => can(g, 'view'), 'overview'],
   ['/transactions', 'Transactions', (g) => can(g, 'transactions.history', 'archive.manage'), 'transactions'],
   ['/panel', 'Shop panel', (g) => can(g, 'panel.publish', 'settings.edit'), 'panel'],
   ['/settings', 'Settings', (g) => can(g, 'settings.edit'), 'settings'],

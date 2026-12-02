@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CUSTOMER, OWNED_GUILD, OWNER, ROLE_OK, ROLE_TICKETS, STAFF, STRANGER, TICKETER, startFullStack } from './helpers/fullStack.js';
-import { decodeFooter } from '../bot/discord/ticketState.js';
+import { decodeFooter, encodeFooter } from '../bot/discord/ticketState.js';
 import { createRobloxClient } from '../bot/roblox.js';
 import { createKeyedQueue } from '../bot/orderQueue.js';
 
@@ -55,7 +55,9 @@ const press = async (s, ticket, action, who) => {
 const controlOf = (s, ticket) => s.discord.world.channels.get(ticket.channelId).msgs.get(ticket.messageId);
 const footerOf = (s, ticket) => decodeFooter(controlOf(s, ticket).embeds[0].footer.text);
 const buttonsOf = (s, ticket) => (controlOf(s, ticket).components[0]?.components ?? []).map((c) => c.custom_id);
-const historyOf = (s, ticket, channel = s.discord.world.channels.get(ticket.channelId)) => channel.sent.map((m) => m.content ?? '').filter((c) => c.startsWith('🕒'));
+const STAGE_TITLES = ['Order Created Successfully!', 'Payment Proof Submitted', 'Payment Under Review', 'Payment Verified!', 'Fulfillment In Progress', 'Order Delivered!', 'Payment Rejected', 'Order Cancelled', 'Ticket Closed'];
+const stageTitle = (m) => String(m.embeds?.[0]?.title ?? '').replace(/^\S+\s/, ''); // the leading emoji is not part of the name
+const stageCards = (messages) => [...messages].filter((m) => STAGE_TITLES.includes(stageTitle(m)));
 
 /** Step 7: the customer opens the payment list and picks a method. */
 async function choosePayment(s, ticket, methodId = 'gcash', who = asCustomer) {
@@ -89,7 +91,9 @@ test('the whole workflow, one stage at a time, with every stage kept distinct', 
   assert.match(d.said(confirm), new RegExp(`<#${channel.id}>`));
   assert.equal(footerOf(s, ticket).status, 'Awaiting Payment');
   assert.equal(channel.sent.filter((m) => m.embeds?.[0]?.title?.startsWith('Pay via')).length, 0, 'no payment instructions before the customer chooses');
-  assert.deepEqual(buttonsOf(s, ticket), ['rs:t:pay', 'rs:t:fail']);
+  assert.deepEqual(buttonsOf(s, ticket), ['rs:t:claim', 'rs:t:pay', 'rs:t:fail']);
+  assert.deepEqual(stageCards(channel.msgs.values()).map(stageTitle), ['Order Created Successfully!']);
+  assert.match(stageCards(channel.msgs.values())[0].embeds[0].description, /`Pending Payment`/);
   const control = controlOf(s, ticket).embeds[0];
   assert.match(control.fields.find((f) => f.name === 'Confirmed Roblox Account').value, /Kuya_Jun/);
   assert.match(control.fields.find((f) => f.name.endsWith('What happens next')).value, /Choose Payment Method/);
@@ -105,7 +109,7 @@ test('the whole workflow, one stage at a time, with every stage kept distinct', 
   assert.match(payMsg.embeds[0].description, /0917/);
   assert.equal(footerOf(s, ticket).status, 'Awaiting Payment', 'choosing a method is not paying');
   assert.equal(footerOf(s, ticket).flow.methodId, 'gcash');
-  assert.deepEqual(buttonsOf(s, ticket), ['rs:t:submitproof', 'rs:t:pay', 'rs:t:fail']);
+  assert.deepEqual(buttonsOf(s, ticket), ['rs:t:claim', 'rs:t:submitproof', 'rs:t:pay', 'rs:t:fail']);
 
   // 8: uploading a screenshot changes NOTHING; only the explicit submission does, and it is not "paid"
   assert.match(d.said(await press(s, ticket, 'submitproof', asCustomer)), /No new payment proof found/);
@@ -115,10 +119,17 @@ test('the whole workflow, one stage at a time, with every stage kept distinct', 
   assert.match(d.said(await press(s, ticket, 'submitproof', asCustomer)), /NOT confirmed/);
   assert.equal(footerOf(s, ticket).status, 'Payment Proof Submitted');
   assert.equal(footerOf(s, ticket).flow.proofMessageId, shot.id);
-  assert.deepEqual(buttonsOf(s, ticket), ['rs:t:review', 'rs:t:fail']);
+  assert.deepEqual(buttonsOf(s, ticket), ['rs:t:claim', 'rs:t:review', 'rs:t:fail']);
   assert.equal(s.fake.count('transactions'), 0);
+  const proofCard = channel.sent.find((m) => stageTitle(m) === 'Payment Proof Submitted');
+  assert.match(proofCard.content, /<@&900000000000000001>/, 'staff are pinged in the message text');
+  assert.match(proofCard.embeds[0].description, new RegExp(shot.id));
 
-  // 9: staff must start the review, then explicitly verify. They cannot skip ahead.
+  // 9: staff claim the order, start the review, then explicitly verify. They cannot skip ahead.
+  assert.match(d.said(await press(s, ticket, 'review', asStaff)), /Claim Order first/);
+  await press(s, ticket, 'claim', asStaff);
+  assert.equal(footerOf(s, ticket).flow.claimerId, STAFF);
+  assert.deepEqual(stageCards(channel.msgs.values()).map(stageTitle), ['Payment Proof Submitted'], 'the Order Created card was replaced, and claiming posts no card of its own');
   assert.match(d.said(await press(s, ticket, 'verify', asStaff)), /no longer available/);
   assert.match(d.said(await press(s, ticket, 'startful', asStaff)), /no longer available/);
   const review = await press(s, ticket, 'review', asStaff);
@@ -126,8 +137,16 @@ test('the whole workflow, one stage at a time, with every stage kept distinct', 
   assert.equal(footerOf(s, ticket).status, 'Payment Under Review');
   assert.equal(footerOf(s, ticket).flow.reviewerId, STAFF);
   assert.deepEqual(buttonsOf(s, ticket), ['rs:t:verify', 'rs:t:reject', 'rs:t:fail']);
+  assert.deepEqual(stageCards(channel.msgs.values()).map(stageTitle), ['Payment Under Review'], 'each new card replaces the previous one');
   await press(s, ticket, 'verify', asStaff);
   assert.equal(footerOf(s, ticket).status, 'Awaiting Fulfillment');
+  assert.deepEqual(stageCards(channel.msgs.values()).map(stageTitle), ['Payment Verified!']);
+  assert.match(stageCards(channel.msgs.values())[0].content, new RegExp(`<@${CUSTOMER}>`), 'the customer is pinged in the message text');
+  assert.ok(![...channel.msgs.values()].some((m) => m.embeds?.[0]?.title === 'Pay via GCash'), 'the payment instructions are removed once the payment is verified');
+  assert.ok(channel.msgs.get(shot.id) && channel.msgs.get(ticket.messageId), 'the proof and the control message are never deleted');
+  const afterVerify = controlOf(s, ticket).embeds[0].footer.text;
+  assert.doesNotMatch(afterVerify, /\b(pm|pmm|pf|pu)=/, 'the payment bookkeeping is dropped from the footer once the payment is verified');
+  assert.match(afterVerify, /st=8 \| rv=\d+ \| cl=\d+/, 'the stage, reviewer and claimer stay');
   assert.match(controlOf(s, ticket).embeds[0].fields.find((f) => f.name.endsWith('Status')).value, /Payment Verified/);
   assert.equal(s.fake.count('transactions'), 0, 'verifying a payment is not delivery');
   assert.deepEqual(buttonsOf(s, ticket), ['rs:t:startful', 'rs:t:fail']);
@@ -138,6 +157,7 @@ test('the whole workflow, one stage at a time, with every stage kept distinct', 
   assert.equal(footerOf(s, ticket).status, 'Fulfillment In Progress');
   assert.equal(footerOf(s, ticket).flow.fulfillerId, STAFF);
   assert.deepEqual(buttonsOf(s, ticket), ['rs:t:success', 'rs:t:fail']);
+  assert.deepEqual(stageCards(channel.msgs.values()).map(stageTitle), ['Fulfillment In Progress']);
   assert.equal(s.fake.count('transactions'), 0);
   await press(s, ticket, 'success', asStaff);
   assert.equal(s.fake.count('transactions'), 1);
@@ -148,9 +168,15 @@ test('the whole workflow, one stage at a time, with every stage kept distinct', 
   assert.match(d.said(again), /no longer active/);
   assert.equal(s.fake.count('transactions'), 1, 'delivery is never recorded twice');
 
-  // the history of the order is kept in the ticket, in order
-  const log = historyOf(s, ticket, channel).join('\n');
-  for (const text of ['Order submitted', 'chose the payment method', 'Payment proof submitted', 'started reviewing', 'Payment verified', 'started fulfilling', 'marked completed']) assert.match(log, new RegExp(text));
+  // the stages were posted in order; only the final card (with the reference) is left, next to the control message and the proof
+  assert.deepEqual(stageCards(channel.sent).map(stageTitle), ['Order Created Successfully!', 'Payment Proof Submitted', 'Payment Under Review', 'Payment Verified!', 'Fulfillment In Progress', 'Order Delivered!']);
+  const left = stageCards(channel.msgs.values());
+  assert.deepEqual(left.map(stageTitle), ['Order Delivered!']);
+  assert.match(left[0].embeds[0].description, /TRX-[A-Z2-7]{16}/);
+  assert.match(left[0].embeds[0].description, new RegExp(`Delivered by <@${STAFF}>`));
+  assert.match(left[0].content, new RegExp(`<@${CUSTOMER}>`));
+  assert.ok(channel.msgs.get(shot.id) && channel.msgs.get(ticket.messageId));
+  assert.equal(ticket.status, 'Closed');
 }));
 
 test('Roblox lookup: unknown names and outages never create an order; Try Again recovers without duplicates', () => withStack(async (s) => {
@@ -251,6 +277,7 @@ test('rejecting a payment needs a reason, returns the order to Awaiting Payment,
   await choosePayment(s, ticket);
   const first = await uploadScreenshot(s, ticket);
   await press(s, ticket, 'submitproof', asCustomer);
+  await press(s, ticket, 'claim', asStaff);
   await press(s, ticket, 'review', asStaff);
 
   // the form opens; an empty or tiny reason changes nothing
@@ -273,10 +300,12 @@ test('rejecting a payment needs a reason, returns the order to Awaiting Payment,
   assert.equal(footerOf(s, ticket).flow.proofMessageId, null);
   assert.equal(footerOf(s, ticket).flow.rejections, 1);
   const channel = d.world.channels.get(ticket.channelId);
-  const notice = channel.sent.find((m) => /payment was rejected/.test(m.content ?? ''));
-  assert.match(notice.content, /amount in the screenshot is 300/);
+  const notice = channel.sent.find((m) => stageTitle(m) === 'Payment Rejected');
+  assert.match(notice.embeds[0].description, /amount in the screenshot is 300/);
+  assert.match(notice.embeds[0].description, new RegExp(`By <@${STAFF}>`));
+  assert.equal(notice.content, `<@${CUSTOMER}>`);
   assert.deepEqual(notice.allowedMentions, { users: [CUSTOMER], roles: [] });
-  assert.match(historyOf(s, ticket).join('\n'), /Payment rejected by .*Reason: The amount/);
+  assert.deepEqual(stageCards(channel.msgs.values()).map(stageTitle), ['Payment Rejected'], 'the review card is replaced; the rejection stays');
   assert.equal(s.fake.count('transactions'), 0);
 
   // the same screenshot cannot be submitted again; a new one can
@@ -303,7 +332,7 @@ test('proof submission is guarded: double clicks, other people, no method chosen
   assert.equal(ticket.flow.usedProofIds.length, 1);
   assert.match(`${d.said(one)} ${d.said(two)}`, /NOT confirmed/);
   assert.match(`${d.said(one)} ${d.said(two)}`, /wait a moment|no longer available/);
-  assert.equal(channel.sent.filter((m) => /Payment proof submitted:/.test(m.content ?? '')).length, 1, 'staff are alerted once');
+  assert.equal(channel.sent.filter((m) => stageTitle(m) === 'Payment Proof Submitted').length, 1, 'staff are alerted once');
   assert.match(d.said(await press(s, ticket, 'pay', asCustomer)), /no longer available/);
 }));
 
@@ -387,7 +416,28 @@ test('cancelling needs a reason, records a failed order once and shows it as Can
   assert.equal(s.fake.db.prepare('SELECT outcome FROM transactions').get().outcome, 'failed');
   const final = channel.msgs.get(ticket.messageId).embeds[0];
   assert.equal(final.fields.find((f) => f.name.endsWith('Status')).value, 'Cancelled');
-  assert.match(channel.sent.map((m) => m.content ?? '').join('\n'), /Order cancelled by .*Reason: Customer asked to cancel/);
+  const cancelled = channel.sent.filter((m) => stageTitle(m) === 'Order Cancelled');
+  assert.equal(cancelled.length, 1);
+  assert.match(cancelled[0].embeds[0].description, /Reason: Customer asked to cancel\./);
+  assert.match(cancelled[0].embeds[0].description, new RegExp(`By <@${STAFF}>`));
+  assert.equal(cancelled[0].content, `<@${CUSTOMER}>`);
+  assert.deepEqual(stageCards(channel.msgs.values()).map(stageTitle).sort(), ['Order Cancelled', 'Ticket Closed'], 'the cancellation and the closing card are kept');
+}));
+
+test('stage cards: a card that cannot be deleted never blocks the order, and a restart leaves old cards alone', () => withStack(async (s) => {
+  await s.provision();
+  const { ticket, channel } = await placeOrder(s);
+  const created = stageCards(channel.msgs.values())[0];
+  created.delete = async () => { throw new Error('missing permission'); };
+  await choosePayment(s, ticket);
+  await uploadScreenshot(s, ticket);
+  await press(s, ticket, 'submitproof', asCustomer);
+  assert.equal(footerOf(s, ticket).status, 'Payment Proof Submitted', 'the step still went through');
+  assert.deepEqual(stageCards(channel.msgs.values()).map(stageTitle), ['Order Created Successfully!', 'Payment Proof Submitted']);
+  ticket.stageMsgId = null; // what a restarted bot knows: nothing about earlier cards
+  await press(s, ticket, 'claim', asStaff);
+  await press(s, ticket, 'review', asStaff);
+  assert.deepEqual(stageCards(channel.msgs.values()).map(stageTitle), ['Order Created Successfully!', 'Payment Proof Submitted', 'Payment Under Review']);
 }));
 
 test('a restart in the middle of an order keeps its stage, chosen method and used proofs', () => withStack(async (s) => {
@@ -485,4 +535,30 @@ test('keyed queue: one job at a time per key, in arrival order, and a failing jo
   assert.deepEqual(results.map((r) => r.status), ['fulfilled', 'rejected', 'fulfilled', 'fulfilled']);
   assert.deepEqual(log.filter((n) => n !== 'x'), ['a', 'b', 'c']);
   assert.equal(q.waiting('g'), 0);
+});
+
+test('footer: payment bookkeeping is left out once the payment is verified, and older footers still decode', () => {
+  const flow = { methodId: 'pm_abc', methodMsgId: '1111111111111111111', proofMessageId: '2222222222222222222', usedProofIds: ['2222222222222222222'], reviewerId: '3333333333333333333', fulfillerId: '4444444444444444444', claimerId: '5555555555555555555', rejections: 1 };
+  const resolution = { referenceId: 'TRX-EWSLNTUQZRDTMTXA', processedAt: '2026-11-30T23:48:39.084Z', outcome: 'successful', done: true };
+  const PAYMENT_KEYS = /\b(pm|pmm|pf|pu)=/;
+  for (const status of ['Awaiting Payment', 'Order Submitted', 'Payment Proof Submitted', 'Payment Under Review']) {
+    assert.match(encodeFooter({ status, flow }), PAYMENT_KEYS, `${status} keeps them`);
+    assert.deepEqual(decodeFooter(encodeFooter({ status, flow })).flow.usedProofIds, flow.usedProofIds);
+  }
+  // a cancellation recorded before verification keeps them too, so the ticket can still be recovered at its stage
+  assert.match(encodeFooter({ status: 'Payment Under Review', flow, resolution: { ...resolution, outcome: 'failed', done: false } }), PAYMENT_KEYS);
+  for (const status of ['Awaiting Fulfillment', 'Fulfillment In Progress', 'Closed']) {
+    const text = encodeFooter({ status, flow, resolution });
+    assert.doesNotMatch(text, PAYMENT_KEYS, `${status} drops them`);
+    const back = decodeFooter(text);
+    assert.equal(back.status, status);
+    assert.deepEqual([back.flow.reviewerId, back.flow.fulfillerId, back.flow.claimerId, back.flow.rejections], ['3333333333333333333', '4444444444444444444', '5555555555555555555', 1]);
+    assert.deepEqual(back.resolution, { referenceId: resolution.referenceId, processedAt: resolution.processedAt, outcome: 'successful', ambiguous: false, force: false, done: true });
+    assert.equal(back.flow.methodId, null);
+    assert.deepEqual(back.flow.usedProofIds, []);
+  }
+  // a footer written before this change (long, with the payment keys at a late stage) still decodes in full
+  const old = `RoShop ticket | st=8 | pm=pm_abc | pmm=1111111111111111111 | pf=2222222222222222222 | pu=2222222222222222222 | rv=3333333333333333333 | cl=5555555555555555555`;
+  const decoded = decodeFooter(old);
+  assert.deepEqual([decoded.status, decoded.flow.methodId, decoded.flow.methodMsgId, decoded.flow.proofMessageId, decoded.flow.usedProofIds], ['Awaiting Fulfillment', 'pm_abc', '1111111111111111111', '2222222222222222222', ['2222222222222222222']]);
 });

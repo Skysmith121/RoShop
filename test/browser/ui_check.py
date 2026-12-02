@@ -50,11 +50,14 @@ with sync_playwright() as p:
     check("owner sees both servers (one set up, one not)", t2)
     def t3():
         pg.goto(f"{BASE}/#/g/{G}")
-        expect(pg.get_by_role("heading", name="Kuya Jun Robux")).to_be_visible()
-        for label in ["Overview", "Transactions", "Shop panel", "Settings", "Notifications", "Access"]:
+        expect(pg.get_by_role("heading", name="Welcome back")).to_be_visible()
+        for label in ["Home", "Transactions", "Shop panel", "Settings", "Notifications", "Access"]:
             expect(pg.locator("nav.sidebar").get_by_role("link", name=label)).to_be_visible()
-        expect(pg.get_by_text("Total resolved")).to_be_visible()
-    check("owner overview shows every section and lifetime statistics", t3)
+        for label in ["Bot status", "Discord Gateway", "Last heartbeat"]:
+            expect(pg.locator(".bot-strip").get_by_text(label)).to_be_visible()
+        for label in ["Transactions", "Shop panel", "Settings", "Notifications", "Access"]:
+            expect(pg.locator("nav.home-cards").get_by_role("link", name=label)).to_be_visible()
+    check("owner home shows the welcome, the bot status strip and a card for every section", t3)
     def t4():
         pg.goto(f"{BASE}/#/g/{G}/transactions")
         expect(pg.locator("#ledger tbody tr")).to_have_count(3)
@@ -113,7 +116,7 @@ with sync_playwright() as p:
     def t12():
         st.goto(BASE); st.get_by_role("link", name="Open dashboard").click()
         nav = st.locator("nav.sidebar")
-        expect(nav.get_by_role("link", name="Overview")).to_be_visible(); expect(nav.get_by_role("link", name="Transactions")).to_be_visible()
+        expect(nav.get_by_role("link", name="Home")).to_be_visible(); expect(nav.get_by_role("link", name="Transactions")).to_be_visible()
         for label in ["Settings", "Shop panel", "Notifications", "Access"]:
             expect(nav.get_by_role("link", name=label)).to_have_count(0)
     check("a granted role sees only the sections it was granted", t12)

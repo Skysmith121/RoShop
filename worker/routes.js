@@ -1,6 +1,7 @@
 // Dashboard API (session required). Every route authorises against CURRENT Discord membership and the
 // owner's stored role grants (see auth.forRequest().access). Anything uncertain fails closed.
 
+import { evaluateBotStatus } from '../shared/botStatus.js';
 import { BOT_PERMISSION_BITS, SCOPES, SCOPE_LABELS, TASK_POLICY } from '../shared/constants.js';
 import { createRateLimiter } from '../shared/http.js';
 import { ARCHIVE_ID_RE } from '../shared/ids.js';
@@ -90,6 +91,14 @@ export function registerApiRoutes({ router, db, config, auth, notifier, logger, 
       botPresent: snap ? snap.botPresent : null,
       botOnline: hb ? now() - Date.parse(hb.lastSeenAt) < BOT_ONLINE_MS : false,
     };
+  });
+
+  // The bot's health for the Home page. Same guild access check as /status; it only reads the single heartbeat row.
+  add('GET', '/api/guilds/:guild/bot-status', async (c) => {
+    const guildId = gid(c);
+    const shop = await db.getShop(guildId);
+    if (shop) await c.az.access(guildId, { any: ['view'], config: shop.config }); else await c.az.access(guildId, { ownerOnly: true });
+    return evaluateBotStatus(await db.snapshots.getHeartbeat(), now());
   });
 
   add('GET', '/api/guilds/:guild/discord', async (c) => {

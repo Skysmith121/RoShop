@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createNotifier } from '../worker/notify.js';
 import { purgeExpiredSessions, runScheduled } from '../worker/cron.js';
+import { SESSION_TTL_MS } from '../shared/constants.js';
 import { silentLogger } from '../shared/logger.js';
 import { newReferenceId } from '../shared/ids.js';
 import { API, BASE, BOT_SECRET, CH_HOOK, CH_TEXT, ENC_KEY, G, OWNER, ROLE_STAFF, STAFF, makeWorker, seedShop } from './helpers/workerHarness.js';
@@ -373,7 +374,7 @@ async function expiredSessions(n, { revokeFails = false } = {}) {
   w.fake.revokeFails = revokeFails;
   const users = [OWNER, STAFF];
   for (let i = 0; i < n; i += 1) await w.login(users[i % 2]);
-  w.clock.t += 5 * 60 * 60 * 1000;
+  w.clock.t += SESSION_TTL_MS + 60 * 60 * 1000; // an hour past the end of every session
   return w;
 }
 const deps = (w, extra = {}) => ({ db: w.db, vault: w.vault, discord: w.discordClient ?? { revoke: (t) => (w.fake.revokeFails ? Promise.reject(new Error('down')) : (w.fake.revoked.push(t), Promise.resolve())) }, logger: silentLogger, ...extra });

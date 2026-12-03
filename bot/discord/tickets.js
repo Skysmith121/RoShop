@@ -1,6 +1,8 @@
 // Orders, tickets, payment steps, resolution wiring and the QR command.
 import { TICKET_STATUS } from '../../shared/constants.js';
 import { ITEM_ID_RE, randomBase32 } from '../../shared/ids.js';
+import { createPricingCache } from '../inGamePurchases.js';
+import { robuxFieldOf, ticketPricingFields } from '../../shared/inGamePurchases.js';
 import { createKeyedQueue } from '../orderQueue.js';
 import { validateOrder } from '../../shared/validation.js';
 import { OVERWRITE } from './guilds.js';
@@ -38,6 +40,7 @@ class OrderRefused extends Error {}
 export function createTicketService({ client, djs, runtime, dashboard, guilds, ui, logger, roblox, queue = createKeyedQueue(), options = {}, timers = { setTimeout, clearTimeout }, fetchImpl = globalThis.fetch }) {
   const { MessageFlags, PermissionFlagsBits: P, ChannelType: T } = djs;
   const EPHEMERAL = MessageFlags.Ephemeral;
+  const pricing = createPricingCache({ logger }); // in-game purchase settings, kept in memory (see inGamePurchases.js)
   const allowOwnerSelfResolve = options.allowOwnerSelfResolve === true;
   const noMentions = { parse: [] };
 
@@ -56,7 +59,7 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
     if (Date.now() - (runtime.missing.get(guildId) ?? 0) < 30_000) return null; // do not hammer the dashboard
     try {
       const config = await dashboard.fetchShop(guildId);
-      if (config) { runtime.shops.set(guildId, config); return config; }
+      if (config) { runtime.shops.set(guildId, config); pricing.observe(guildId, config); return config; }
     } catch (e) { logger.warn('could not load shop config', { error: e }); }
     runtime.missing.set(guildId, Date.now());
     return null;
@@ -287,6 +290,12 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
         fields: [
           ...(profile ? [{ name: 'Confirmed Roblox Account', value: `[${profile.name}](${profile.profileUrl}) · ID ${profile.id}`.slice(0, 1024), inline: false }] : []),
           ...draft.order.values.map((v) => ({ name: v.label.slice(0, 256), value: (v.value || '—').slice(0, 1024), inline: true })),
+          // The estimate is worked out once, here, and lives in the ticket's own message: later rate changes never alter an open ticket,
+          // and it survives a restart because recovery keeps every field that is not a system field.
+          ...ticketPricingFields({
+            settings: pricing.isReady() ? pricing.get(guild.id) : config.inGamePurchases, ready: pricing.isReady(),
+            amountText: draft.order.values.find((v) => v.id === robuxFieldOf(service))?.value,
+          }),
         ],
       },
     };
@@ -781,5 +790,5 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
     };
   }
 
-  return { startOrder, submitOrder, draftButton, selectPayment, reasonSubmit, ticketButton, cancelCommand, qrCommand, qrAutocomplete, recover, rescan: recover, shopConfig, resolution, store };
+  return { pricing, startOrder, submitOrder, draftButton, selectPayment, reasonSubmit, ticketButton, cancelCommand, qrCommand, qrAutocomplete, recover, rescan: recover, shopConfig, resolution, store };
 }

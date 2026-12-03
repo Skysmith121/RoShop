@@ -79,12 +79,48 @@ test('login rejects a state that does not match the cookie', async () => {
   assert.equal(w.binding.sqlite.prepare("SELECT COUNT(*) AS n FROM sessions WHERE kind = 'user'").get().n, 0);
 });
 
-test('sessions last 4 hours, absolute', async () => {
+test('sessions last 7 days from login, absolute', async () => {
   const w = await makeWorker();
   await seedShop(w);
   const s = await w.login(OWNER);
   assert.equal((await w.api('GET', '/api/me', { session: s })).status, 200);
   w.clock.t += 4 * 60 * 60 * 1000 + 1000;
+  assert.equal((await w.api('GET', '/api/me', { session: s })).status, 200, 'the old 4 hour limit no longer applies');
+  w.clock.t += 6 * 24 * 60 * 60 * 1000; // 6 days and 4 hours after login
+  assert.equal((await w.api('GET', '/api/me', { session: s })).status, 200);
+  w.clock.t += 20 * 60 * 60 * 1000 + 2000; // just past 7 days
+  assert.equal((await w.api('GET', '/api/me', { session: s })).status, 401);
+});
+
+test('the session cookie lasts 604,800 s and keeps its protections; activity changes neither the cookie nor the database', async () => {
+  const w = await makeWorker();
+  await seedShop(w);
+  w.fake.codes.set('code-x', OWNER);
+  const start = await w.send('GET', '/auth/login');
+  const state = new URL(start.headers.get('location')).searchParams.get('state');
+  const stateCookie = start.headers.getSetCookie().find((c) => c.includes('rs_oauth')).split(';')[0];
+  const cb = await w.send('GET', `/auth/callback?code=code-x&state=${state}`, { headers: { cookie: stateCookie } });
+  const setCookie = cb.headers.getSetCookie().find((c) => c.includes('rs_session=') && !c.includes('Max-Age=0'));
+  assert.match(setCookie, /Max-Age=604800/);
+  assert.match(setCookie, /HttpOnly/); assert.match(setCookie, /Secure/); assert.match(setCookie, /SameSite=Lax/);
+  const cookie = setCookie.split(';')[0];
+  const rowOf = () => w.binding.sqlite.prepare("SELECT expires_at, created_at FROM sessions WHERE kind = 'user'").get();
+  const before = rowOf();
+  assert.equal(Date.parse(before.expires_at) - Date.parse(before.created_at), 604_800_000);
+  w.clock.t += 3 * 24 * 60 * 60 * 1000;
+  const res = await w.send('GET', '/api/me', { headers: { cookie } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.headers.getSetCookie(), [], 'a request does not re-issue the cookie');
+  assert.deepEqual(rowOf(), before, 'and does not write to the session row');
+});
+
+test('a session never outlives the Discord access token it depends on', async () => {
+  const w = await makeWorker();
+  await seedShop(w);
+  w.fake.tokenLifeSeconds = 2 * 60 * 60; // Discord says this token lasts 2 hours
+  const s = await w.login(OWNER);
+  assert.equal((await w.api('GET', '/api/me', { session: s })).status, 200);
+  w.clock.t += 2 * 60 * 60 * 1000 + 1000;
   assert.equal((await w.api('GET', '/api/me', { session: s })).status, 401);
 });
 

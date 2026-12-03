@@ -42,7 +42,7 @@ private tickets; the owner runs the shop from a web dashboard.
 * Access is checked against Discord **live on every request** (current membership and roles), and queued bot tasks are
   checked **again when the bot runs them**. If Discord cannot confirm, nothing is shown or done.
 * Sensitive changes (setup, access, staff roles, payment methods, webhook, archive confirmation) need a Discord login
-  from the **last 10 minutes**. Sessions last 4 hours.
+  from the **last 10 minutes**. Sessions last 7 days from login (never longer than Discord's own access token).
 * `/roshop-qr` (uploading a payment QR) is for the server owner only.
 
 ## Privacy

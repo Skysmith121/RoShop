@@ -1,3 +1,4 @@
+import { IN_GAME_PURCHASES_DEFAULTS, normalizeInGamePurchases } from './inGamePurchases.js';
 import { EVENT_TYPES, FIELD_TYPES, LIMITS, MAX_RBAC_GRANTS, OUTCOMES, SCOPES, TASK_TYPES } from './constants.js';
 import { emptyRbac, normalizeRbac } from './rbac.js';
 import { ITEM_ID_RE, REFERENCE_ID_RE, SNOWFLAKE_RE, newItemId } from './ids.js';
@@ -33,6 +34,7 @@ export function createDefaultConfig({ shopName, description = '', categoryId = n
     ticket: { categoryId, paymentChannelId, staffRoleIds: [], maxOpenPerUser: 1, closeAction: 'delete', closeDelaySeconds: 30 },
     panel: null,
     rbac: emptyRbac(),
+    inGamePurchases: { ...IN_GAME_PURCHASES_DEFAULTS },
     notifications: { events: { orderCreated: false, transactionResolved: false } },
     services: [
       {
@@ -107,6 +109,23 @@ export function validateShopConfig(input, previous = null) {
     return v === true;
   };
   out.notifications = { events: { orderCreated: flag('orderCreated'), transactionResolved: flag('transactionResolved') } };
+
+  // ---- in-game purchases (the Gamepass Price Calculator's settings). A missing key keeps what is saved, so older clients are safe.
+  {
+    const base = normalizeInGamePurchases(prev.inGamePurchases);
+    const raw = input.inGamePurchases;
+    if (raw === undefined) out.inGamePurchases = base;
+    else if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { err('inGamePurchases', 'In-game purchase settings must be an object.'); out.inGamePurchases = base; } else {
+      const bool = (key) => { if (raw[key] === undefined) return base[key]; if (typeof raw[key] !== 'boolean') { err(`inGamePurchases.${key}`, 'Must be true or false.'); return base[key]; } return raw[key]; };
+      let rate = base.pricePerRobux;
+      if (raw.pricePerRobux !== undefined) {
+        const v = raw.pricePerRobux;
+        if (typeof v === 'number' && Number.isFinite(v) && v >= 0) rate = v === 0 ? 0 : v; // no upper limit: the seller chooses the rate
+        else err('inGamePurchases.pricePerRobux', 'Price per Robux must be a number that is 0 or more.');
+      }
+      out.inGamePurchases = { enabled: bool('enabled'), pricePerRobux: rate, showRegionalPricingDisclaimer: bool('showRegionalPricingDisclaimer'), requireStaffPriceConfirmation: bool('requireStaffPriceConfirmation') };
+    }
+  }
 
   // ---- services
   const services = Array.isArray(input.services) ? input.services : null;

@@ -81,7 +81,7 @@ export const SCOPE_LABELS = Object.freeze({
 export const MAX_RBAC_GRANTS = 25;
 
 // ---------------------------------------------------------------- sessions and re-authentication
-export const SESSION_TTL_MS = 4 * 60 * 60 * 1000; // absolute, never extended
+export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // absolute from login (604,800 s); also capped by Discord's own access-token life, and never extended
 export const REAUTH_WINDOW_MS = 10 * 60 * 1000; // sensitive operations need a login this recent
 export const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 export const DISPLAY_CACHE_MS = 30 * 1000; // only for non-sensitive display information

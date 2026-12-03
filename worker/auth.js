@@ -57,13 +57,16 @@ export function createAuth({ config, db, vault, discord, logger, now = () => Dat
       throw new HttpError(502, 'discord_error', 'Discord could not confirm your login. Try again.');
     }
 
+    // 7 days, but never longer than the Discord access token the session depends on (Discord reports its life in seconds).
+    const tokenLifeMs = Number(token.expires_in) > 0 ? Number(token.expires_in) * 1000 : Infinity;
+    const lifeMs = Math.min(SESSION_TTL_MS, tokenLifeMs);
     const sessionToken = randomToken(32);
     const hash = await sha256Hex(sessionToken);
     const sealed = await vault.encrypt('session-token', token.access_token, hash);
     await db.sessions.create({
       hash, csrf: randomToken(24), userId: String(user.id),
       userName: String(user.global_name ?? user.username ?? 'User').slice(0, 80), avatar: user.avatar ?? null,
-      tokenCiphertext: sealed.ciphertext, tokenIv: sealed.iv, keyVersion: sealed.keyVersion, expiresAt: iso(now() + SESSION_TTL_MS),
+      tokenCiphertext: sealed.ciphertext, tokenIv: sealed.iv, keyVersion: sealed.keyVersion, expiresAt: iso(now() + lifeMs),
     });
     // The refresh token Discord returned is intentionally discarded.
 
@@ -79,7 +82,7 @@ export function createAuth({ config, db, vault, discord, logger, now = () => Dat
     logger.info('login', { reauth: Boolean(old) });
     return {
       location: `/${NEXT_RE.test(next) ? next : ''}`,
-      cookies: [serializeCookie(names.session, sessionToken, { maxAge: SESSION_TTL_MS / 1000, secure }), serializeCookie(names.state, '', { maxAge: 0, secure }), serializeCookie(names.next, '', { maxAge: 0, secure })],
+      cookies: [serializeCookie(names.session, sessionToken, { maxAge: Math.floor(lifeMs / 1000), secure }), serializeCookie(names.state, '', { maxAge: 0, secure }), serializeCookie(names.next, '', { maxAge: 0, secure })],
       replacedToken,
     };
   }

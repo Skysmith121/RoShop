@@ -46,6 +46,7 @@ export function createBotApp({ config, djs, client, logger, fetchImpl = globalTh
     async sync_shop(p) {
       const config = await dashboard.fetchShop(p.guildId); // always the latest authorised configuration from D1
       if (!config) return { result: null }; // the shop was removed: nothing to replicate
+      tickets.pricing.observe(p.guildId, config); // identical settings are a silent no-op; only a real difference is noted
       await guilds.syncShop(p.guildId, config);
       return { result: null };
     },
@@ -66,6 +67,7 @@ export function createBotApp({ config, djs, client, logger, fetchImpl = globalTh
       try {
         const shops = await dashboard.fetchShops();
         for (const s of shops) runtime.shops.set(s.guildId, s.config);
+        tickets.pricing.hydrate(shops); // from here on, price estimates can be trusted
         logger.info('shop configurations loaded', { count: shops.length });
         return true;
       } catch (e) {

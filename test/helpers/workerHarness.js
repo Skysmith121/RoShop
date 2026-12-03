@@ -51,7 +51,7 @@ export function createFakeDiscord() {
       if (!userId) return reply(400, { error: 'invalid_grant' });
       const token = `tok-${userId}-${f.tokenCounter += 1}`;
       f.tokenUser.set(token, userId);
-      return reply(200, { access_token: token, refresh_token: 'refresh-secret', token_type: 'Bearer' });
+      return reply(200, { access_token: token, refresh_token: 'refresh-secret', token_type: 'Bearer', expires_in: f.tokenLifeSeconds ?? 604800 }); // Discord's real answer: 7 days
     }
     if (path === '/oauth2/token/revoke') {
       const token = new URLSearchParams(init.body).get('token');

@@ -68,8 +68,8 @@ test('the pages describe RoShop only: no leftovers from the reference documents,
   // facts the privacy page states must be the real values
   const privacy = read('privacy');
   const constants = readFileSync(fileURLToPath(new URL('../shared/constants.js', import.meta.url)), 'utf8');
-  assert.match(constants, /SESSION_TTL_MS = 4 \* 60 \* 60 \* 1000/);
-  assert.match(privacy, /four hours/);
+  assert.match(constants, /SESSION_TTL_MS = 7 \* 24 \* 60 \* 60 \* 1000/);
+  assert.match(privacy, /seven days/);
   const auth = readFileSync(fileURLToPath(new URL('../worker/auth.js', import.meta.url)), 'utf8');
   for (const name of ['rs_session', 'rs_oauth', 'rs_next']) { assert.match(auth, new RegExp(name)); assert.match(privacy, new RegExp(`__Host-${name}`)); }
   assert.match(auth, /identify guilds guilds\.members\.read/);

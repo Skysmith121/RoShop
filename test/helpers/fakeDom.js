@@ -10,10 +10,13 @@ export class FEl extends FNode {
   }
   append(...c) { for (const x of c) if (x instanceof FNode) { x.parent = this; this.children.push(x); } }
   replaceChildren(...c) { this.children = []; this.append(...c); }
+  get firstChild() { return this.children[0] ?? null; }
+  removeChild(c) { this.children = this.children.filter((x) => x !== c); c.parent = null; return c; }
+  remove() { this.parent?.removeChild(this); }
   setAttribute(k, v) { this.attrs[k] = v; }
   getAttribute(k) { return this.attrs[k] ?? null; }
   removeAttribute(k) { delete this.attrs[k]; }
-  addEventListener() {}
+  addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); } // recorded, so a test can fire them
   contains() { return false; }
   closest() { return null; }
   set textContent(v) { this._text = v; this.children = []; }

@@ -1,3 +1,5 @@
+import { onceVisible, tabHidden } from './visibility.js';
+
 // Thin fetch wrapper: adds the CSRF token to state-changing requests and normalises errors.
 
 export class ApiError extends Error {
@@ -24,31 +26,46 @@ const track = (delta) => { inFlight = Math.max(0, inFlight + delta); for (const 
 const REQUEST_TIMEOUT_MS = 30_000;
 const QUIET_TIMEOUT_MS = 15_000; // background polls are retried by their caller, so they give up sooner
 
+// A page load (GET) that fails because the connection blinked, or the server briefly answered 502/503/504, is tried once more after a
+// short pause. Never for anything that changes data (POST, PUT, DELETE), never for background polls (their callers already retry
+// and back off), and never for timeouts, rate limits (429) or refusals (4xx): repeating those would only make things worse.
+const RETRY_DELAY_MS = 400;
+const retryable = (e) => e instanceof ApiError && (e.code === 'network' || e.status === 502 || e.status === 503 || e.status === 504);
+
 export async function api(method, path, body, { quiet = false, timeoutMs = quiet ? QUIET_TIMEOUT_MS : REQUEST_TIMEOUT_MS } = {}) {
+  if (!quiet) track(1);
+  try {
+    for (let attempt = 0; ; attempt += 1) {
+      try { return await send(method, path, body, timeoutMs); } catch (e) {
+        if (method !== 'GET' || quiet || attempt >= 1 || !retryable(e)) throw e;
+        await wait(RETRY_DELAY_MS);
+      }
+    }
+  } finally {
+    if (!quiet) track(-1);
+  }
+}
+
+async function send(method, path, body, timeoutMs) {
   const headers = {};
   if (method !== 'GET') {
     headers['content-type'] = 'application/json';
     if (csrfToken) headers['x-csrf-token'] = csrfToken;
   }
-  if (!quiet) track(1);
+  let res;
   try {
-    let res;
-    try {
-      res = await fetch(path, { method, headers, credentials: 'same-origin', body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
-    } catch (e) {
-      if (e?.name === 'TimeoutError' || e?.name === 'AbortError') {
-        // Status 0 keeps task polling treating this as a hiccup. Repeating a start request is safe: queued tasks are de-duplicated per server.
-        throw new ApiError(0, { error: 'timeout', message: 'The dashboard server did not answer in time. Nothing is lost; try again in a moment.' });
-      }
-      throw new ApiError(0, { error: 'network', message: 'Could not reach the dashboard server. Check your connection and try again.' });
+    res = await fetch(path, { method, headers, credentials: 'same-origin', body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+  } catch (e) {
+    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') {
+      // Status 0 keeps task polling treating this as a hiccup. Repeating a start request is safe: queued tasks are de-duplicated per server.
+      throw new ApiError(0, { error: 'timeout', message: 'The dashboard server did not answer in time. Nothing is lost; try again in a moment.' });
     }
-    let json = null;
-    try { json = await res.json(); } catch { /* empty body */ }
-    if (!res.ok) throw new ApiError(res.status, json);
-    return json;
-  } finally {
-    if (!quiet) track(-1);
+    throw new ApiError(0, { error: 'network', message: 'Could not reach the dashboard server. Check your connection and try again.' });
   }
+  let json = null;
+  try { json = await res.json(); } catch { /* empty body */ }
+  if (!res.ok) throw new ApiError(res.status, json);
+  return json;
 }
 
 /** Returns the raw Response for file downloads (still checks the status). */
@@ -63,6 +80,15 @@ export async function apiRaw(path) {
 }
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Wait `ms` between task polls; if the tab is hidden, wait until it is shown instead (no polling in the background). Returns the ms spent hidden. */
+async function pausePolling(ms) {
+  if (!tabHidden()) await wait(ms);
+  if (!tabHidden()) return 0;
+  const since = Date.now();
+  await new Promise((resolve) => onceVisible(resolve));
+  return Date.now() - since;
+}
 const FINAL = new Set(['succeeded', 'failed', 'expired', 'dead']);
 // A poll that fails for one of these reasons is a hiccup (network, rate limit, Discord or database briefly unavailable).
 const TRANSIENT = new Set([0, 429, 502, 503, 504]);
@@ -78,7 +104,7 @@ const TRANSIENT = new Set([0, 429, 502, 503, 504]);
  */
 export async function waitForTask(guildId, taskId, onUpdate = () => {}, { intervalMs = 2000, maxIntervalMs = 8000, timeoutMs = 12 * 60 * 1000, maxTroubleMs = 90_000, onTrouble = () => {}, shouldStop = () => false } = {}) {
   if (!taskId) return { taskId: null, status: 'failed', errorMessage: 'The dashboard did not return a task to follow. Please try again.' };
-  const end = Date.now() + timeoutMs;
+  let end = Date.now() + timeoutMs;
   let last = null;
   let troubleSince = 0;
   let troubleCount = 0;
@@ -102,6 +128,8 @@ export async function waitForTask(guildId, taskId, onUpdate = () => {}, { interv
       }
     }
     if (Date.now() > end) return { ...(last ?? { taskId }), status: 'expired', errorMessage: 'This is taking longer than expected. Check that the bot is online.' };
-    await wait(delay);
+    // Time spent in a hidden tab does not count against the deadlines, and the next poll runs the moment the tab is shown.
+    const paused = await pausePolling(delay);
+    if (paused) { end += paused; if (troubleSince) troubleSince += paused; }
   }
 }

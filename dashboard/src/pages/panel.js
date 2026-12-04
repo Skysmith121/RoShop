@@ -36,10 +36,13 @@ export async function renderPanel(ctx, root, guild) {
   };
 
   try {
+    // Both requests start together. The settings are required; the Discord channel list is optional, so its failure only turns publishing off.
+    const discordAnswer = api('GET', `/api/guilds/${guild.id}/discord`).then((value) => ({ value }), (error) => ({ error })); // never rejects
     const shop = await api('GET', `/api/guilds/${guild.id}/shop`);
     cfg = shop.config;
     channelId = cfg.panel?.channelId ?? '';
-    try { discord = await api('GET', `/api/guilds/${guild.id}/discord`); } catch (e) { discordError = e; }
+    const answer = await discordAnswer;
+    if (answer.error) discordError = answer.error; else discord = answer.value;
   } catch (e) { setChildren(content, errorBanner(e)); return; }
 
   saved = JSON.stringify(cfg);

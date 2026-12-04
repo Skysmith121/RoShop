@@ -2,6 +2,7 @@
 // Pure CSS animation plus inline SVG built with createElementNS (no images, no inline styles: the page's security policy allows none).
 // It switches itself on in December (the visitor's local time), counts down to December 25 on Dec 1-24, says "Merry Christmas!"
 // on Dec 25-31 and is gone from January 1. The dismiss button remembers the choice for this year only.
+import { onceVisible, tabHidden } from '../services/visibility.js';
 import { h } from './ui.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -85,6 +86,7 @@ export function christmasBanner(now = new Date()) {
     timer = null;
     if (root.isConnected) seen = true;
     else if (seen || (misses += 1) > 5) return;
+    if (tabHidden()) { onceVisible(tick); return; } // nobody is looking: stop counting, and repaint once the moment the tab is shown
     paint();
     if (root.isConnected || !seen) { timer = setTimeout(tick, 1000); timer?.unref?.(); }
   }

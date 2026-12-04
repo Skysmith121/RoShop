@@ -9,18 +9,19 @@ import { createAuth } from './auth.js';
 import { runScheduled } from './cron.js';
 import { createDiscordUserClient } from './discord.js';
 import { createNotifier } from './notify.js';
+import { instrument } from './timing.js';
 
 const cache = new WeakMap(); // env -> built app (one per isolate)
 
 function build(env) {
   const config = loadWorkerConfig(env);
   const logger = createLogger('worker', config.logLevel);
-  const db = createDatabase(createD1BindingClient(env.DB));
+  const db = createDatabase(instrument(createD1BindingClient(env.DB), 'd1')); // timed, for the Server-Timing header
   const vault = createVault({
     secret: config.encryptionKey, version: config.encryptionKeyVersion,
     previous: config.encryptionKeyPrevious ? { secret: config.encryptionKeyPrevious, version: config.encryptionKeyPreviousVersion } : null,
   });
-  const discord = createDiscordUserClient({ apiBase: config.discordApiBase, clientId: config.discordClientId, clientSecret: config.discordClientSecret });
+  const discord = instrument(createDiscordUserClient({ apiBase: config.discordApiBase, clientId: config.discordClientId, clientSecret: config.discordClientSecret }), 'discord');
   const auth = createAuth({ config, db, vault, discord, logger });
   const notifier = createNotifier({ db, vault, apiBase: config.discordApiBase, logger });
   const app = createWorkerApp({ config, db, vault, discord, auth, notifier, logger, assets: env.ASSETS, externalLimiters: { api: env.API_LIMITER, auth: env.AUTH_LIMITER } });

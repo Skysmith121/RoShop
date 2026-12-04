@@ -1,4 +1,5 @@
 import { api, ApiError } from '../services/api.js';
+import { tickWhileVisible } from '../services/visibility.js';
 import { describeBotStatus, PENDING } from '../services/botStatus.js';
 import { h, icon } from '../components/ui.js';
 import { shell, visibleSections } from '../components/shell.js';
@@ -12,6 +13,7 @@ const CARDS = {
   '/webhooks': ['Notifications', 'Private staff notices for new and finished orders.', 'bell'],
   '/access': ['Access', 'Choose which roles can do what in this dashboard.', 'shield'],
 };
+const RESUME_REFRESH_MS = 30_000; // hidden at least this long: fetch a fresh status when the tab returns
 const TICK_MS = 15_000; // keeps "12s ago" moving; no request is made
 const STATUS_TIMEOUT_MS = 8_000;
 
@@ -49,7 +51,15 @@ export async function renderHome(ctx, root, guild) {
     status = null;
   }
   const show = () => { const view = describeBotStatus(status, Date.now() + (Number.isFinite(offset) ? offset : 0)); paint(view); return view; };
+  // After a long time in a hidden tab the saved answer is stale, so coming back repaints at once and asks for the status one more time.
+  async function refresh() {
+    try {
+      const next = await api('GET', `/api/guilds/${guild.id}/bot-status`, undefined, { quiet: true, timeoutMs: STATUS_TIMEOUT_MS });
+      status = next; offset = Date.parse(next.serverTime) - Date.now();
+    } catch { /* keep showing what we have; a 401 shows up on the next real action */ }
+    if (strip.isConnected) show();
+  }
   if (show().tone !== 'unavailable') { // only a usable answer has a time worth keeping up to date
-    const timer = setInterval(() => { if (!strip.isConnected) clearInterval(timer); else show(); }, TICK_MS);
+    tickWhileVisible(show, TICK_MS, { alive: () => strip.isConnected, onResume: (away) => { if (away >= RESUME_REFRESH_MS) refresh(); } });
   }
 }

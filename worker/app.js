@@ -7,6 +7,7 @@ import { createBotApi } from './botApi.js';
 import { DiscordApiError } from './discord.js';
 import { HttpError, createRouter, jsonResponse, parseJson, readText, safeEqual } from './http.js';
 import { registerApiRoutes } from './routes.js';
+import { runWithTiming, serverTimingHeader, timingLogFields } from './timing.js';
 
 const ARCHIVE_STATUS = { not_found: 404, already_completed: 410, not_ready: 409, checksum_mismatch: 409, not_confirmed: 409, integrity: 500 };
 // The dashboard files, plus the three public information pages (served from dashboard/terms.html, privacy.html and docs.html).
@@ -72,7 +73,10 @@ export function createWorkerApp({ config, db, vault, discord, auth, notifier, lo
   const need = (cond, status, code, message) => { if (!cond) throw new HttpError(status, code, message); };
   const revokeInBackground = (ctx, token) => { if (token) ctx.waitUntil(discord.revoke(token).catch(() => {})); };
 
-  async function handle(request, ctx) {
+  // Every request is timed (database and Discord calls are added by worker/timing.js); /api answers carry it as a Server-Timing header.
+  const handle = (request, ctx) => runWithTiming((timing) => handleTimed(request, ctx, timing));
+
+  async function handleTimed(request, ctx, timing) {
     const started = now();
     const requestId = Array.from(globalThis.crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, '0')).join('');
     const url = new URL(request.url);
@@ -98,14 +102,20 @@ export function createWorkerApp({ config, db, vault, discord, auth, notifier, lo
         response = withHeaders(await assets.fetch(request), { 'cache-control': 'no-cache' });
       } else throw new HttpError(404, 'not_found');
       status = response.status;
-      return response;
+      return withTiming(response, pathname, timing);
     } catch (e) {
       const res = errorResponse(e, requestId, pathname);
       status = res.status;
-      return res;
+      return withTiming(res, pathname, timing);
     } finally {
-      if (!pathname.startsWith('/health') && !/^\/(src|public)\//.test(pathname)) logger.info('request', { requestId, method: request.method, path: pathname, status, ms: now() - started });
+      if (!pathname.startsWith('/health') && !/^\/(src|public)\//.test(pathname)) logger.info('request', { requestId, method: request.method, path: pathname, status, ms: now() - started, ...timingLogFields(timing) });
     }
+  }
+
+  function withTiming(res, pathname, timing) {
+    if (!pathname.startsWith('/api/')) return res;
+    try { res.headers.set('server-timing', serverTimingHeader(timing)); } catch { /* an immutable response simply goes without it */ }
+    return res;
   }
 
   function errorResponse(e, requestId, pathname) {

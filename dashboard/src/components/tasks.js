@@ -2,6 +2,7 @@
 // This file shows that work honestly: each step reflects the task's real state, and every path ends in
 // success or a visible, explained failure. Nothing can stay "in progress" forever.
 import { api, waitForTask } from '../services/api.js';
+import { tickWhileVisible } from '../services/visibility.js';
 import { activity } from './activity.js';
 import { banner, clear, h, icon, setChildren } from './ui.js';
 
@@ -38,11 +39,10 @@ export function createProgress(box, { title, steps }) {
   setChildren(box, card);
 
   let finished = false;
-  const tick = setInterval(() => {
-    if (!card.isConnected) { clearInterval(tick); return; }
+  const stopTick = tickWhileVisible(() => {
     if (!finished) meta.dataset.elapsed = mmss(Date.now() - started);
     paintMeta();
-  }, 1000);
+  }, 1000, { alive: () => card.isConnected }); // quiet while the tab is hidden, repainted at once when it is shown
   let extra = '';
   function paintMeta() { meta.textContent = finished ? '' : `Elapsed ${mmss(Date.now() - started)}${extra ? ` · ${extra}` : ''}`; }
   paintMeta();
@@ -57,12 +57,12 @@ export function createProgress(box, { title, steps }) {
     meta(text) { extra = text; paintMeta(); },
     warn(text) { warnLine.hidden = !text; warnLine.textContent = text ?? ''; },
     done(text) {
-      finished = true; clearInterval(tick);
+      finished = true; stopTick();
       items.forEach((_, n) => setStep(n, 'done'));
       card.dataset.state = 'success'; sub.textContent = text ?? ''; warnLine.hidden = true; clear(actions); paintMeta();
     },
     fail(message, buttons = []) {
-      finished = true; clearInterval(tick);
+      finished = true; stopTick();
       const active = items.findIndex((el) => el.dataset.state === 'active');
       if (active >= 0) setStep(active, 'error');
       card.dataset.state = 'error'; sub.textContent = message; warnLine.hidden = true; paintMeta();

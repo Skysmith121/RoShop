@@ -12,8 +12,11 @@ export async function renderWebhooks(ctx, root, guild) {
   let channelId = '';
 
   async function load() {
+    // Both requests start together. The webhook is required; the channel list is optional, so its failure only disables choosing a channel.
+    const channelAnswer = api('GET', `/api/guilds/${guild.id}/discord`).then((r) => ({ channels: r.channels }), (error) => ({ error })); // never rejects
     hook = await api('GET', `/api/guilds/${guild.id}/webhook`);
-    try { channels = (await api('GET', `/api/guilds/${guild.id}/discord`)).channels; } catch (e) { channelError = e; }
+    const answer = await channelAnswer;
+    if (answer.error) channelError = answer.error; else channels = answer.channels;
     channelId = hook.channelId ?? channels?.[0]?.id ?? '';
   }
   try { await load(); } catch (e) { setChildren(content, errorBanner(e)); return; }

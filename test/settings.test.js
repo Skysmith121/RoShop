@@ -117,7 +117,7 @@ test('saving sends the whole configuration, with the rate as a number, through t
   await p.save();
   assert.equal(p.puts.length, 1);
   const sent = p.puts[0].config;
-  assert.deepEqual(sent.inGamePurchases, { enabled: true, pricePerRobux: 0.45, showRegionalPricingDisclaimer: false, requireStaffPriceConfirmation: true });
+  assert.deepEqual(sent.inGamePurchases, { enabled: true, pricePerRobux: 0.45, showRegionalPricingDisclaimer: false, requireStaffPriceConfirmation: true, allowCustomGame: false, games: [] });
   assert.equal(sent.shopName, 'Renamed');
   assert.equal(sent.paymentMethods.length, 1, 'the rest of the settings travel with it');
   assert.match(textOf(byClass(p.root, 'bar-hint')[0]), /All changes saved/);

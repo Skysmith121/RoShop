@@ -12,7 +12,7 @@ const ARCHIVE_STATUS = { not_found: 404, already_completed: 410, not_ready: 409,
 // The dashboard files, plus the three public information pages (served from dashboard/terms.html, privacy.html and docs.html).
 const STATIC_OK = /^\/(index\.html|src\/|public\/|(terms|privacy|docs)\/?$)/;
 
-export function createWorkerApp({ config, db, vault, discord, auth, notifier, logger, assets, externalLimiters = {}, now = () => Date.now() }) {
+export function createWorkerApp({ config, db, vault, discord, auth, notifier, logger, assets, externalLimiters = {}, robloxFetch, now = () => Date.now() }) {
   const secure = config.baseUrl.startsWith('https:');
   const local = {
     api: createRateLimiter({ windowMs: 60_000, max: 300 }),
@@ -27,7 +27,7 @@ export function createWorkerApp({ config, db, vault, discord, auth, notifier, lo
     return local[kind].take(key, now());
   };
 
-  const csp = ["default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' https://cdn.discordapp.com data:", "connect-src 'self'", "frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'", "object-src 'none'"].join('; ');
+  const csp = ["default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' https://cdn.discordapp.com https://*.rbxcdn.com data:", "connect-src 'self'", "frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'", "object-src 'none'"].join('; ');
   const baseHeaders = {
     'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
     'permissions-policy': 'camera=(), microphone=(), geolocation=()', 'cross-origin-opener-policy': 'same-origin',
@@ -37,7 +37,7 @@ export function createWorkerApp({ config, db, vault, discord, auth, notifier, lo
 
   const api = createRouter();
   const internal = createRouter();
-  registerApiRoutes({ router: api, db, config, auth, notifier, logger, now });
+  registerApiRoutes({ router: api, db, config, auth, notifier, logger, now, robloxFetch });
   const bot = createBotApi({ db, config, vault, notifier, logger, now });
   internal.add('POST', '/internal/transactions', (c) => bot.recordTransaction(c.body, c.ctx));
   internal.add('GET', '/internal/shops', () => bot.listShops());

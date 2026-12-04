@@ -8,6 +8,7 @@ import { ARCHIVE_ID_RE } from '../shared/ids.js';
 import { scopesFor } from '../shared/rbac.js';
 import { createDefaultConfig, isSnowflake, validateRbacInput, validateShopConfig, validateTaskPayload } from '../shared/validation.js';
 import { HttpError } from './http.js';
+import { createRobloxGameLookup } from './roblox.js';
 
 const BOT_PERMISSIONS = Object.values(BOT_PERMISSION_BITS).reduce((a, b) => a | b, 0n).toString();
 const ANY_SHELL = ['view', 'panel.publish', 'webhooks.manage', 'settings.edit'];
@@ -22,8 +23,10 @@ const summarizeBatch = (b) => b && { archiveId: b.archiveId, status: b.status, r
 /** Server-managed access settings are never sent to non-owner views. */
 const publicConfig = (config) => { const { rbac, ...rest } = config; return rest; };
 
-export function registerApiRoutes({ router, db, config, auth, notifier, logger, now }) {
+export function registerApiRoutes({ router, db, config, auth, notifier, logger, now, robloxFetch }) {
   const testLimiter = createRateLimiter({ windowMs: 60_000, max: 3 });
+  const robloxLimiter = createRateLimiter({ windowMs: 60_000, max: 20 });
+  const robloxGames = createRobloxGameLookup({ fetchImpl: robloxFetch });
   const add = (method, pattern, handler) => router.add(method, pattern, handler);
 
   const inviteUrl = (guildId) => {
@@ -79,6 +82,13 @@ export function registerApiRoutes({ router, db, config, auth, notifier, logger, 
     }));
     out.sort((a, b) => a.name.localeCompare(b.name));
     return { user: { id: c.session.user.id, name: c.session.user.name, avatarUrl: iconUrl('avatars', c.session.user.id, c.session.user.avatar) }, csrfToken: c.session.csrf, recentLogin: c.az.recent(), guilds: out };
+  });
+
+  // In-Game Gifting: look a Roblox game up by place ID or link (for the Settings page). Signed-in people only, limited per session.
+  // Any failure is a clean 400/404/502 so the page can fall back to manual entry.
+  add('GET', '/api/roblox/game', async (c) => {
+    need(robloxLimiter.take(c.session.hash), 429, 'rate_limited', 'Too many game lookups. Wait a moment or enter the game by hand.');
+    return robloxGames.lookup(c.url.searchParams.get('query') ?? '');
   });
 
   add('GET', '/api/guilds/:guild/status', async (c) => {
@@ -163,7 +173,7 @@ export function registerApiRoutes({ router, db, config, auth, notifier, logger, 
 
     need(await db.updateShopConfig(guildId, after), 404, 'not_setup');
     const sync = await enqueue('sync_shop', guildId, { guildId });
-    const panelChanged = !same([after.shopName, after.description, after.services], [before.shopName, before.description, before.services]);
+    const panelChanged = !same([after.shopName, after.description, after.services, after.inGamePurchases?.enabled === true], [before.shopName, before.description, before.services, before.inGamePurchases?.enabled === true]);
     let panelUpdateQueued = false;
     let panelStale = false;
     if (after.panel && panelChanged) {
@@ -175,7 +185,7 @@ export function registerApiRoutes({ router, db, config, auth, notifier, logger, 
   add('POST', '/api/guilds/:guild/panel/publish', async (c) => {
     const guildId = gid(c);
     const { shop } = await shopAccess(c, guildId, { any: ['panel.publish'] });
-    need(shop.config.services.some((s) => s.enabled), 400, 'no_enabled_services', 'Enable at least one service before publishing.');
+    need(shop.config.services.some((s) => s.enabled) || shop.config.inGamePurchases?.enabled === true, 400, 'no_enabled_services', 'Enable at least one service before publishing.');
     const snap = await snapshotOrFail(guildId);
     const channelId = c.body.channelId ?? shop.config.panel?.channelId;
     need(isSnowflake(channelId) && snap.channels.some((ch) => ch.id === channelId), 400, 'bad_channel', 'Choose a text channel in this server.');

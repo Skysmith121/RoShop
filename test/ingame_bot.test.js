@@ -102,7 +102,7 @@ test('every one of the four values counts as a difference, and a missing block m
   const cache = createPricingCache({ logger: silentLogger });
   cache.observe('g', {});
   cache.hydrate([]);
-  assert.deepEqual(cache.get('g'), { enabled: false, pricePerRobux: 0, showRegionalPricingDisclaimer: true, requireStaffPriceConfirmation: true });
+  assert.deepEqual(cache.get('g'), { enabled: false, pricePerRobux: 0, showRegionalPricingDisclaimer: true, requireStaffPriceConfirmation: true, allowCustomGame: false, games: [] });
 });
 
 test('until the first full load finishes there are no cached settings to trust; afterwards reloading changes nothing', () => {
@@ -112,7 +112,7 @@ test('until the first full load finishes there are no cached settings to trust; 
   assert.equal(cache.get('g1'), null);
   cache.hydrate([{ guildId: 'g1', config: { inGamePurchases: ON } }]);
   assert.equal(cache.isReady(), true);
-  assert.deepEqual(cache.get('g1'), ON);
+  assert.deepEqual(cache.get('g1'), { ...ON, allowCustomGame: false, games: [] });
   cache.hydrate([{ guildId: 'g1', config: { inGamePurchases: ON } }]); // e.g. the bot reconnects and loads everything again
   assert.deepEqual(seen, []);
 });

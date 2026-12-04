@@ -2,6 +2,7 @@
 // without the library installed.
 
 import { TICKET_STATUS } from '../../shared/constants.js';
+import { CUSTOM_GAME_ID, effectiveServices, normalizeInGamePurchases } from '../../shared/inGamePurchases.js';
 import { encodeFooter } from './ticketState.js';
 
 export const SYSTEM_FIELD = '▸ ';
@@ -12,7 +13,7 @@ export function createUi(djs) {
   const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle } = djs;
 
   function panelMessage(config) {
-    const services = config.services.filter((s) => s.enabled);
+    const services = effectiveServices(config).filter((s) => s.enabled).slice(0, 25); // In-Game Gifting joins the list while it is on
     const embed = new EmbedBuilder().setTitle(trunc(config.shopName, 256)).setColor(COLORS.blue);
     if (config.description) embed.setDescription(trunc(config.description, 4000));
     if (services.length === 0) {
@@ -35,8 +36,18 @@ export function createUi(djs) {
     return { embeds: [embed], components: [row], allowedMentions: { parse: [] } };
   }
 
-  function orderModal(service) {
-    const modal = new ModalBuilder().setCustomId(`rs:modal:${service.id}`).setTitle(trunc(service.name, 45));
+  /** The private list of games a buyer picks from for In-Game Gifting (plus "Other game" when the shop allows it). */
+  function gamePicker(settings) {
+    const s = normalizeInGamePurchases(settings);
+    const options = s.games.slice(0, s.allowCustomGame ? 24 : 25).map((g) => ({ label: trunc(g.name, 100), value: g.id, ...(g.placeId ? { description: `Place ID ${g.placeId}` } : {}) }));
+    if (s.allowCustomGame) options.push({ label: 'Other game (type its name)', value: CUSTOM_GAME_ID });
+    const menu = new StringSelectMenuBuilder().setCustomId('rs:game').setPlaceholder('Choose a game').addOptions(options);
+    return { content: 'Which game is the gift for?', components: [new ActionRowBuilder().addComponents(menu)], allowedMentions: { parse: [] } };
+  }
+
+  /** gameKey (a game's ID or "custom") rides in the form's ID so the answer knows which game it is for. */
+  function orderModal(service, gameKey = null) {
+    const modal = new ModalBuilder().setCustomId(`rs:modal:${service.id}${gameKey ? `:${gameKey}` : ''}`).setTitle(trunc(service.name, 45));
     for (const f of service.fields) {
       const input = new TextInputBuilder().setCustomId(f.id).setLabel(trunc(f.label, 45)).setRequired(f.required)
         .setStyle(f.style === 'paragraph' ? TextInputStyle.Paragraph : TextInputStyle.Short)
@@ -167,7 +178,7 @@ export function createUi(djs) {
    * Shown privately to the customer BEFORE any ticket exists: the Roblox profile that was found and the order,
    * so they can see they are ordering for the right account. state 'ready' | 'lookup_failed'.
    */
-  function confirmMessage({ draftId, service, order, profile = null, state = 'ready', note = null }) {
+  function confirmMessage({ draftId, service, order, profile = null, state = 'ready', note = null, extra = [] }) {
     const embed = new EmbedBuilder().setTitle(trunc(`Confirm your order · ${service.name}`, 256)).setColor(state === 'ready' ? COLORS.blue : COLORS.orange);
     const row = new ActionRowBuilder();
     if (state === 'ready') {
@@ -189,6 +200,7 @@ export function createUi(djs) {
         new ButtonBuilder().setCustomId(`rs:c:no:${draftId}`).setLabel('Cancel').setStyle(ButtonStyle.Secondary));
     }
     embed.addFields(...order.values.filter((v) => v.value !== '').map((v) => ({ name: trunc(v.label, 256), value: trunc(v.value, 1024), inline: true })));
+    if (extra.length) embed.addFields(...extra.map((f) => ({ name: trunc(f.name, 256), value: trunc(f.value, 1024), inline: f.inline === true }))); // e.g. the In-Game Gifting price estimate
     return { content: '', embeds: [embed], components: [row], allowedMentions: { parse: [] } };
   }
 
@@ -216,5 +228,5 @@ export function createUi(djs) {
     return payload;
   }
 
-  return { panelMessage, orderModal, ticketMessage, stageCard, paymentMessage, statusText, confirmMessage, paymentPicker, reasonModal, nextStep };
+  return { panelMessage, gamePicker, orderModal, ticketMessage, stageCard, paymentMessage, statusText, confirmMessage, paymentPicker, reasonModal, nextStep };
 }

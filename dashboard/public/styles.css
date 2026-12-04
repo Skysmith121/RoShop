@@ -441,3 +441,42 @@ dialog::backdrop { background: rgba(2, 6, 18, .6); backdrop-filter: blur(3px); }
 .action-bar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: .6rem; padding: .75rem 1rem; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-2); box-shadow: var(--shadow); }
 .action-bar .bar-hint { margin-right: auto; color: var(--text-3); font-size: .85rem; }
 @media (prefers-reduced-motion: reduce) { .set-card > summary::before { transition: none; } }
+
+/* In-Game Gifting: the game list in Settings */
+.set-body h4 { margin: 0; }
+.game-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
+.game-row { display: flex; align-items: center; gap: .75rem; padding: .6rem .75rem; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); flex-wrap: wrap; }
+.game-thumb { width: 44px; height: 44px; border-radius: 10px; object-fit: cover; flex: none; background: var(--surface); border: 1px solid var(--line); }
+.game-thumb.ph { display: inline-grid; place-items: center; color: var(--text-3); }
+.game-meta { flex: 1; min-width: 9rem; display: grid; gap: .25rem; overflow-wrap: anywhere; }
+.row.tight { gap: .4rem; }
+.game-add { padding-top: .9rem; border-top: 1px solid var(--line-soft); }
+.field > .affix { margin-top: .35rem; }
+
+/* Seasonal December theme (see components/christmas.js). Pure CSS; the SVG hat is drawn by the script. */
+.brand-mark { position: relative; display: inline-flex; }
+.xmas-hat { position: absolute; top: -9px; right: -9px; transform: rotate(14deg); pointer-events: none; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .35)); }
+.xmas-banner, .xmas-greeting { position: relative; overflow: hidden; color: #fff; background: linear-gradient(100deg, #7a1523, #0f5132 70%); }
+.xmas-banner { display: flex; align-items: center; justify-content: center; gap: .6rem 1.2rem; flex-wrap: wrap; padding: .55rem 3rem .55rem 1rem; text-align: center; border-bottom: 1px solid rgba(255, 255, 255, .18); }
+.xmas-body { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: .4rem 1.1rem; flex-wrap: wrap; }
+.xmas-title { font: 800 1rem/1.2 var(--display); letter-spacing: .02em; }
+.xmas-sub { font-size: .88rem; opacity: .92; }
+.xmas-clock { display: inline-flex; gap: .55rem; }
+.xmas-unit { display: inline-flex; flex-direction: column; align-items: center; min-width: 3.1rem; padding: .15rem .35rem; border-radius: 8px; background: rgba(255, 255, 255, .14); }
+.xmas-num { font: 800 1.15rem/1.15 var(--mono); font-variant-numeric: tabular-nums; }
+.xmas-unit small { font-size: .56rem; letter-spacing: .1em; opacity: .85; }
+.xmas-close { position: absolute; z-index: 2; right: .6rem; top: 50%; transform: translateY(-50%); width: 1.9rem; height: 1.9rem; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .35); background: rgba(0, 0, 0, .18); color: #fff; font: 700 1.1rem/1 var(--sans, inherit); cursor: pointer; }
+.xmas-close:hover { background: rgba(0, 0, 0, .32); }
+.xmas-stars, .xmas-snow { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.xmas-star { position: absolute; font-style: normal; color: #ffe27a; font-size: .8rem; animation: xmas-twinkle 2.4s ease-in-out infinite; }
+.xmas-star:nth-child(1) { left: 6%; top: 18%; } .xmas-star:nth-child(2) { left: 24%; top: 62%; animation-delay: .5s; } .xmas-star:nth-child(3) { left: 48%; top: 12%; animation-delay: 1.1s; }
+.xmas-star:nth-child(4) { left: 71%; top: 58%; animation-delay: 1.7s; } .xmas-star:nth-child(5) { left: 90%; top: 20%; animation-delay: .8s; }
+.xmas-flake { position: absolute; top: -1.2rem; font-style: normal; color: rgba(255, 255, 255, .85); font-size: .7rem; animation: xmas-fall 7s linear infinite; }
+.xmas-flake:nth-child(1) { left: 4%; } .xmas-flake:nth-child(2) { left: 16%; animation-delay: 2s; } .xmas-flake:nth-child(3) { left: 31%; animation-delay: 4s; } .xmas-flake:nth-child(4) { left: 44%; animation-delay: 1s; }
+.xmas-flake:nth-child(5) { left: 58%; animation-delay: 5s; } .xmas-flake:nth-child(6) { left: 69%; animation-delay: 3s; } .xmas-flake:nth-child(7) { left: 82%; animation-delay: 6s; } .xmas-flake:nth-child(8) { left: 94%; animation-delay: 2.5s; }
+.xmas-greeting { margin-top: 1rem; padding: .75rem .85rem; border-radius: var(--r-lg); border: 1px solid rgba(255, 255, 255, .18); font-size: .86rem; line-height: 1.35; }
+.xmas-greeting p { position: relative; z-index: 1; margin: 0; font-weight: 600; }
+@keyframes xmas-twinkle { 0%, 100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.15); } }
+@keyframes xmas-fall { from { transform: translateY(0) rotate(0); opacity: 0; } 10% { opacity: 1; } to { transform: translateY(4.5rem) rotate(180deg); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .xmas-star, .xmas-flake { animation: none; } .xmas-flake { display: none; } }
+@media (max-width: 720px) { .xmas-banner { padding-left: .8rem; } .xmas-title { font-size: .92rem; } }

@@ -2,7 +2,7 @@
 import { TICKET_STATUS } from '../../shared/constants.js';
 import { ITEM_ID_RE, randomBase32 } from '../../shared/ids.js';
 import { createPricingCache } from '../inGamePurchases.js';
-import { robuxFieldOf, ticketPricingFields } from '../../shared/inGamePurchases.js';
+import { CUSTOM_GAME_ID, GIFTING_SERVICE_ID, findOrderService, gameOrderValues, normalizeInGamePurchases, resolveGame, robuxFieldOf, ticketPricingFields } from '../../shared/inGamePurchases.js';
 import { createKeyedQueue } from '../orderQueue.js';
 import { validateOrder } from '../../shared/validation.js';
 import { OVERWRITE } from './guilds.js';
@@ -193,12 +193,34 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
   // ------------------------------------------------------------------ ordering: details -> Roblox lookup -> confirmation -> ticket
   async function startOrder(interaction, serviceId) {
     const config = await shopConfig(interaction.guildId);
-    const service = config?.services.find((s) => s.id === serviceId && s.enabled);
+    const service = config ? findOrderService(config, serviceId) : null;
     if (!service) return say(interaction, 'This service is not available right now.');
     const open = runtime.openTicketsOf(interaction.guildId, interaction.user.id);
     if (open.length >= config.ticket.maxOpenPerUser) return say(interaction, `You already have an open order: <#${open[0].channelId}>. Please finish or cancel it first.`);
     if (runtime.cooldown(interaction.guildId, interaction.user.id)) return say(interaction, 'Please wait a few seconds before starting another order.');
+    if (service.builtIn) { // In-Game Gifting: the buyer picks the game first (a form cannot hold a menu)
+      const ig = normalizeInGamePurchases(config.inGamePurchases);
+      if (ig.games.length === 0 && !ig.allowCustomGame) return say(interaction, 'No games are set up for In-Game Gifting yet. Please check back later.');
+      if (ig.games.length === 0) return interaction.showModal(ui.orderModal(findOrderService(config, serviceId, { custom: true }), CUSTOM_GAME_ID));
+      return interaction.reply({ ...ui.gamePicker(ig), flags: EPHEMERAL });
+    }
     return interaction.showModal(ui.orderModal(service));
+  }
+
+  /** The buyer chose a game (a game's ID, or "custom") in the private list: show the order form for it. */
+  async function selectGame(interaction, gameKey) {
+    const config = await shopConfig(interaction.guildId);
+    const service = config ? findOrderService(config, GIFTING_SERVICE_ID, { custom: gameKey === CUSTOM_GAME_ID }) : null;
+    if (!service || !service.builtIn || !resolveGame(config.inGamePurchases, gameKey, 'x')) return say(interaction, 'That game is not available any more. Press the order button to start again.');
+    return interaction.showModal(ui.orderModal(service, gameKey));
+  }
+
+  /** Price estimate lines shown on the confirmation card and in the ticket (empty while In-Game Purchases is off). */
+  function pricingLines(config, guildId, service, order) {
+    return ticketPricingFields({
+      settings: pricing.isReady() ? pricing.get(guildId) : config.inGamePurchases, ready: pricing.isReady(),
+      amountText: order.values.find((v) => v.id === robuxFieldOf(service))?.value,
+    });
   }
 
   const draftKey = (guildId, userId) => `${guildId}:${userId}`;
@@ -215,7 +237,7 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
     const field = service.fields.find((f) => f.type === 'roblox_username');
     if (!field) { // a service without a Roblox username has nothing to look up; the customer still confirms the details
       draft.state = 'ready';
-      return interaction.editReply(ui.confirmMessage({ draftId: draft.id, service, order: draft.order, profile: null, state: 'ready' }));
+      return interaction.editReply(ui.confirmMessage({ draftId: draft.id, service, order: draft.order, profile: null, state: 'ready', extra: draft.extra }));
     }
     const username = draft.order.values.find((v) => v.id === field.id)?.value ?? '';
     draft.state = 'looking_up';
@@ -227,24 +249,31 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
     }
     if (result.status !== 'found') {
       draft.state = 'lookup_failed';
-      return interaction.editReply(ui.confirmMessage({ draftId: draft.id, service, order: draft.order, state: 'lookup_failed', note: 'Roblox could not be reached to check this account, so your order has NOT been placed. Press Try Again in a moment.' }));
+      return interaction.editReply(ui.confirmMessage({ draftId: draft.id, service, order: draft.order, extra: draft.extra, state: 'lookup_failed', note: 'Roblox could not be reached to check this account, so your order has NOT been placed. Press Try Again in a moment.' }));
     }
     draft.profile = result.profile;
     draft.state = 'ready';
-    return interaction.editReply(ui.confirmMessage({ draftId: draft.id, service, order: draft.order, profile: result.profile, state: 'ready' }));
+    return interaction.editReply(ui.confirmMessage({ draftId: draft.id, service, order: draft.order, profile: result.profile, state: 'ready', extra: draft.extra }));
   }
 
   async function submitOrder(interaction) {
-    const serviceId = interaction.customId.slice('rs:modal:'.length);
+    const [serviceId, gameKey = null] = interaction.customId.slice('rs:modal:'.length).split(':');
     const config = await shopConfig(interaction.guildId);
-    const service = config?.services.find((s) => s.id === serviceId && s.enabled);
+    const service = config ? findOrderService(config, serviceId, { custom: gameKey === CUSTOM_GAME_ID }) : null;
     if (!service) return say(interaction, 'This service is not available right now.');
+    if (service.builtIn && !gameKey) return say(interaction, 'Please press the order button again and choose a game first.');
 
     const raw = {};
     for (const f of service.fields) {
       try { raw[f.id] = interaction.fields.getTextInputValue(f.id); } catch { raw[f.id] = ''; }
     }
     const order = validateOrder(service, raw);
+    let game = null;
+    if (order.ok && service.builtIn) { // In-Game Gifting: the chosen game leads the order details
+      game = resolveGame(config.inGamePurchases, gameKey, order.values.find((v) => v.id === 'game_name')?.value);
+      if (!game) return say(interaction, 'That game is not available any more. Press the order button to start again.');
+      order.values = [...gameOrderValues(game), ...order.values.filter((v) => v.id !== 'game_name')];
+    }
     if (!order.ok) return say(interaction, `Your order has some problems:\n${Object.values(order.errors).map((m) => `• ${m}`).join('\n')}\nPlease press the order button again and fix them.`);
 
     const customerId = interaction.user.id;
@@ -259,7 +288,7 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
       await interaction.deferReply({ flags: EPHEMERAL });
       sweepDrafts();
       for (const [id, d] of runtime.drafts) if (d.guildId === interaction.guildId && d.userId === customerId) runtime.drafts.delete(id); // an older unconfirmed order is replaced
-      const draft = { id: randomBase32(10).toLowerCase(), guildId: interaction.guildId, userId: customerId, serviceId, order, profile: null, state: 'new', createdAt: Date.now(), channelId: null };
+      const draft = { id: randomBase32(10).toLowerCase(), guildId: interaction.guildId, userId: customerId, serviceId, gameKey, extra: service.builtIn ? pricingLines(config, interaction.guildId, service, order) : [], order, profile: null, state: 'new', createdAt: Date.now(), channelId: null };
       runtime.drafts.set(draft.id, draft);
       return await presentLookup(interaction, draft, service);
     } catch (e) {
@@ -273,7 +302,7 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
   /** Create the private ticket. Runs inside the per-server queue, so simultaneous orders are handled one after another. */
   async function createTicket({ guild, draft }) {
     const config = await shopConfig(guild.id);
-    const service = config?.services.find((s) => s.id === draft.serviceId && s.enabled);
+    const service = config ? findOrderService(config, draft.serviceId, { custom: draft.gameKey === CUSTOM_GAME_ID }) : null;
     if (!service) throw new OrderRefused('This service is not available right now. Nothing was ordered.');
     const open = runtime.openTicketsOf(guild.id, draft.userId);
     if (open.length >= config.ticket.maxOpenPerUser) throw new OrderRefused(`You already have an open order: <#${open[0].channelId}>.`);
@@ -292,10 +321,7 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
           ...draft.order.values.map((v) => ({ name: v.label.slice(0, 256), value: (v.value || '—').slice(0, 1024), inline: true })),
           // The estimate is worked out once, here, and lives in the ticket's own message: later rate changes never alter an open ticket,
           // and it survives a restart because recovery keeps every field that is not a system field.
-          ...ticketPricingFields({
-            settings: pricing.isReady() ? pricing.get(guild.id) : config.inGamePurchases, ready: pricing.isReady(),
-            amountText: draft.order.values.find((v) => v.id === robuxFieldOf(service))?.value,
-          }),
+          ...pricingLines(config, guild.id, service, draft.order),
         ],
       },
     };
@@ -347,7 +373,7 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
     if (draft.state === 'done') return say(interaction, `Your order was already submitted: <#${draft.channelId}>.`);
     if (draft.state === 'creating' || draft.state === 'looking_up') return say(interaction, 'This is already being processed. Please wait a moment.');
     const config = await shopConfig(interaction.guildId);
-    const service = config?.services.find((s) => s.id === draft.serviceId && s.enabled);
+    const service = config ? findOrderService(config, draft.serviceId, { custom: draft.gameKey === CUSTOM_GAME_ID }) : null;
 
     if (action === 'no') {
       runtime.drafts.delete(draft.id);
@@ -383,7 +409,7 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
     } catch (e) {
       if (e instanceof OrderRefused) { runtime.drafts.delete(draft.id); return interaction.editReply({ content: e.message, embeds: [], components: [] }); }
       draft.state = 'ready'; // nothing was created (the channel is cleaned up), so Confirm can safely be pressed again
-      return interaction.editReply({ ...ui.confirmMessage({ draftId: draft.id, service, order: draft.order, profile: draft.profile, state: 'ready' }), content: `Sorry, your order could not be created. Nothing was ordered; you can press Confirm again.${reasonOf(e)}` });
+      return interaction.editReply({ ...ui.confirmMessage({ draftId: draft.id, service, order: draft.order, profile: draft.profile, state: 'ready', extra: draft.extra }), content: `Sorry, your order could not be created. Nothing was ordered; you can press Confirm again.${reasonOf(e)}` });
     }
   }
 
@@ -790,5 +816,5 @@ export function createTicketService({ client, djs, runtime, dashboard, guilds, u
     };
   }
 
-  return { pricing, startOrder, submitOrder, draftButton, selectPayment, reasonSubmit, ticketButton, cancelCommand, qrCommand, qrAutocomplete, recover, rescan: recover, shopConfig, resolution, store };
+  return { pricing, startOrder, selectGame, submitOrder, draftButton, selectPayment, reasonSubmit, ticketButton, cancelCommand, qrCommand, qrAutocomplete, recover, rescan: recover, shopConfig, resolution, store };
 }

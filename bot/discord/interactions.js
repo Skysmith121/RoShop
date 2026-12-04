@@ -6,7 +6,8 @@ const TICKET_BUTTON = /^rs:t:(pay|submitproof|claim|review|verify|reject|startfu
 const DRAFT_BUTTON = /^rs:c:(ok|no|retry):([a-z2-7]{10})$/;
 const REASON_MODAL = /^rs:r:(reject|cancel)$/;
 const SERVICE_ID = /^[a-z0-9_]{1,24}$/;
-const MODAL = /^rs:modal:[a-z0-9_]{1,24}$/;
+const MODAL = /^rs:modal:[a-z0-9_]{1,24}(?::[a-z0-9_]{1,24})?$/;
+const GAME_ID = /^[a-z0-9_]{1,24}$/;
 
 export function createInteractionHandler({ djs, tickets, runtime, logger }) {
   const EPHEMERAL = djs.MessageFlags.Ephemeral;
@@ -40,6 +41,7 @@ export function createInteractionHandler({ djs, tickets, runtime, logger }) {
       if (interaction.isStringSelectMenu?.()) {
         const choice = interaction.values?.[0];
         if (interaction.customId === 'rs:pay') { await tickets.selectPayment(interaction); return; }
+        if (interaction.customId === 'rs:game' && typeof choice === 'string' && GAME_ID.test(choice)) { await tickets.selectGame(interaction, choice); return; }
         if (interaction.customId === 'rs:svc' && typeof choice === 'string' && SERVICE_ID.test(choice)) { await tickets.startOrder(interaction, choice); return; }
         await reply(interaction, 'This menu is no longer valid.');
         return;

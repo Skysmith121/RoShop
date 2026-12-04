@@ -1,4 +1,4 @@
-import { IN_GAME_PURCHASES_DEFAULTS, normalizeInGamePurchases } from './inGamePurchases.js';
+import { IN_GAME_PURCHASES_DEFAULTS, MAX_GAMES, normalizeGame, normalizeInGamePurchases } from './inGamePurchases.js';
 import { EVENT_TYPES, FIELD_TYPES, LIMITS, MAX_RBAC_GRANTS, OUTCOMES, SCOPES, TASK_TYPES } from './constants.js';
 import { emptyRbac, normalizeRbac } from './rbac.js';
 import { ITEM_ID_RE, REFERENCE_ID_RE, SNOWFLAKE_RE, newItemId } from './ids.js';
@@ -34,7 +34,7 @@ export function createDefaultConfig({ shopName, description = '', categoryId = n
     ticket: { categoryId, paymentChannelId, staffRoleIds: [], maxOpenPerUser: 1, closeAction: 'delete', closeDelaySeconds: 30 },
     panel: null,
     rbac: emptyRbac(),
-    inGamePurchases: { ...IN_GAME_PURCHASES_DEFAULTS },
+    inGamePurchases: { ...IN_GAME_PURCHASES_DEFAULTS, games: [] },
     notifications: { events: { orderCreated: false, transactionResolved: false } },
     services: [
       {
@@ -123,7 +123,26 @@ export function validateShopConfig(input, previous = null) {
         if (typeof v === 'number' && Number.isFinite(v) && v >= 0) rate = v === 0 ? 0 : v; // no upper limit: the seller chooses the rate
         else err('inGamePurchases.pricePerRobux', 'Price per Robux must be a number that is 0 or more.');
       }
-      out.inGamePurchases = { enabled: bool('enabled'), pricePerRobux: rate, showRegionalPricingDisclaimer: bool('showRegionalPricingDisclaimer'), requireStaffPriceConfirmation: bool('requireStaffPriceConfirmation') };
+      // In-Game Gifting games: automatically fetched and hand-typed games are stored in exactly the same shape.
+      let games = base.games;
+      if (raw.games !== undefined) {
+        games = [];
+        if (!Array.isArray(raw.games)) err('inGamePurchases.games', 'Games must be a list.');
+        else {
+          if (raw.games.length > MAX_GAMES) err('inGamePurchases.games', `At most ${MAX_GAMES} games.`);
+          const ids = new Set(); const places = new Set();
+          raw.games.slice(0, MAX_GAMES).forEach((g, i) => {
+            const p = `inGamePurchases.games[${i}]`;
+            const r = normalizeGame(g, { makeId: () => newItemId('game') });
+            if (!r.ok) { for (const e of r.errors) err(e.field ? `${p}.${e.field}` : p, e.message); return; }
+            if (ids.has(r.value.id)) return err(`${p}.id`, 'Duplicate game ID.');
+            if (r.value.placeId && places.has(r.value.placeId)) return err(`${p}.placeId`, 'This game was already added.');
+            ids.add(r.value.id); if (r.value.placeId) places.add(r.value.placeId);
+            games.push(r.value);
+          });
+        }
+      }
+      out.inGamePurchases = { enabled: bool('enabled'), pricePerRobux: rate, showRegionalPricingDisclaimer: bool('showRegionalPricingDisclaimer'), requireStaffPriceConfirmation: bool('requireStaffPriceConfirmation'), allowCustomGame: bool('allowCustomGame'), games };
     }
   }
 

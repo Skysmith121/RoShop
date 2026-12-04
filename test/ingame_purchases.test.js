@@ -11,14 +11,14 @@ const check = (patch, previous = null) => { const c = base(); Object.assign(c, p
 const errorsFor = (r, path) => r.errors?.filter((e) => e.path === path) ?? [];
 
 test('a new shop starts with in-game purchases off, the disclaimer on and staff confirmation on', () => {
-  assert.deepEqual(createDefaultConfig({ shopName: 'A' }).inGamePurchases, { enabled: false, pricePerRobux: 0, showRegionalPricingDisclaimer: true, requireStaffPriceConfirmation: true });
+  assert.deepEqual(createDefaultConfig({ shopName: 'A' }).inGamePurchases, { enabled: false, pricePerRobux: 0, showRegionalPricingDisclaimer: true, requireStaffPriceConfirmation: true, allowCustomGame: false, games: [] });
   assert.deepEqual(IN_GAME_PURCHASES_DEFAULTS, createDefaultConfig({ shopName: 'A' }).inGamePurchases);
 });
 
 test('valid in-game purchase settings are kept exactly', () => {
   const r = check({ inGamePurchases: { enabled: true, pricePerRobux: 0.45, showRegionalPricingDisclaimer: false, requireStaffPriceConfirmation: false } });
   assert.equal(r.ok, true, JSON.stringify(r.errors));
-  assert.deepEqual(r.value.inGamePurchases, { enabled: true, pricePerRobux: 0.45, showRegionalPricingDisclaimer: false, requireStaffPriceConfirmation: false });
+  assert.deepEqual(r.value.inGamePurchases, { enabled: true, pricePerRobux: 0.45, showRegionalPricingDisclaimer: false, requireStaffPriceConfirmation: false, allowCustomGame: false, games: [] });
 });
 
 test('the rate can be zero, tiny or enormous: there is no upper ceiling', () => {
@@ -51,11 +51,11 @@ test('the toggles must be true or false', () => {
 test('the settings object itself must be an object, and unknown keys are dropped', () => {
   for (const bad of [null, 'on', 5, [], true]) assert.equal(errorsFor(check({ inGamePurchases: bad }), 'inGamePurchases').length, 1, String(bad));
   const r = check({ inGamePurchases: { enabled: true, pricePerRobux: 1, extra: 'x', __proto__: { evil: 1 } } });
-  assert.deepEqual(Object.keys(r.value.inGamePurchases).sort(), ['enabled', 'pricePerRobux', 'requireStaffPriceConfirmation', 'showRegionalPricingDisclaimer']);
+  assert.deepEqual(Object.keys(r.value.inGamePurchases).sort(), ['allowCustomGame', 'enabled', 'games', 'pricePerRobux', 'requireStaffPriceConfirmation', 'showRegionalPricingDisclaimer']);
 });
 
 test('a save that leaves settings out keeps what was saved (older dashboards cannot wipe them), and partial updates keep the rest', () => {
-  const saved = { enabled: true, pricePerRobux: 0.5, showRegionalPricingDisclaimer: false, requireStaffPriceConfirmation: true };
+  const saved = { enabled: true, pricePerRobux: 0.5, showRegionalPricingDisclaimer: false, requireStaffPriceConfirmation: true, allowCustomGame: false, games: [] };
   const prev = { ...base(), inGamePurchases: saved };
   const withoutKey = base(); delete withoutKey.inGamePurchases;
   assert.deepEqual(validateShopConfig(withoutKey, prev).value.inGamePurchases, saved);
@@ -65,7 +65,7 @@ test('a save that leaves settings out keeps what was saved (older dashboards can
 });
 
 test('the bot\'s own re-check of a synced configuration keeps the settings', () => {
-  const cfg = { ...base(), inGamePurchases: { enabled: true, pricePerRobux: 0.45, showRegionalPricingDisclaimer: true, requireStaffPriceConfirmation: false } };
+  const cfg = { ...base(), inGamePurchases: { enabled: true, pricePerRobux: 0.45, showRegionalPricingDisclaimer: true, requireStaffPriceConfirmation: false, allowCustomGame: false, games: [] } };
   assert.deepEqual(validateShopConfig(cfg, cfg).value.inGamePurchases, cfg.inGamePurchases);
 });
 
@@ -80,7 +80,7 @@ test('saving through the existing shop endpoint stores the settings and the bot 
   const owner = await w.login(OWNER);
   const put = await w.api('PUT', `/api/guilds/${G}/shop`, { session: owner, body: { config: { ...cfg, inGamePurchases: { enabled: true, pricePerRobux: 0.45, showRegionalPricingDisclaimer: true, requireStaffPriceConfirmation: false } } } });
   assert.equal(put.status, 200, JSON.stringify(put.json));
-  assert.deepEqual(put.json.config.inGamePurchases, { enabled: true, pricePerRobux: 0.45, showRegionalPricingDisclaimer: true, requireStaffPriceConfirmation: false });
+  assert.deepEqual(put.json.config.inGamePurchases, { enabled: true, pricePerRobux: 0.45, showRegionalPricingDisclaimer: true, requireStaffPriceConfirmation: false, allowCustomGame: false, games: [] });
   assert.deepEqual(await igOf(w, owner), put.json.config.inGamePurchases, 'read back from D1');
   const forBot = await w.bot('GET', `/internal/shops/${G}`);
   assert.equal(forBot.status, 200);

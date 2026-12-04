@@ -60,7 +60,7 @@ export function createNotifier({ db, vault, fetchImpl = globalThis.fetch, apiBas
       const events = shop?.config.notifications?.events ?? {};
       if (event.type === 'order_created') {
         if (!events.orderCreated) return { ok: false, reason: 'disabled' };
-        const service = shop.config.services.find((s) => s.id === event.serviceId);
+        const service = shop.config.services.find((s) => s.id === event.serviceId) ?? (event.serviceId === 'ingame_gifting' && shop.config.inGamePurchases?.enabled ? { name: 'In-Game Gifting' } : null);
         if (!service) return { ok: false, reason: 'unknown_service' };
         return await deliver(guildId, embed('New order', COLORS.info, [
           { name: 'Service', value: clean(service.name) || 'Service', inline: true },

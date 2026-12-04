@@ -1,4 +1,5 @@
 import { activity } from './activity.js';
+import { christmasBanner, christmasGreeting, logoHat } from './christmas.js';
 import { themePicker } from './theme.js';
 import { h, icon, safeUrl } from './ui.js';
 
@@ -6,7 +7,7 @@ export function topbar(me) {
   const avatar = safeUrl(me?.user?.avatarUrl, ['https://cdn.discordapp.com/']);
   return h('header', { class: 'topbar' },
     h('a', { class: 'brand', href: '#/', 'aria-label': 'RoShop, back to your servers' },
-      h('img', { class: 'brand-logo', src: '/public/logo-64.png', alt: '', width: 34, height: 34 }),
+      h('span', { class: 'brand-mark' }, h('img', { class: 'brand-logo', src: '/public/logo-64.png', alt: '', width: 34, height: 34 }), logoHat()),
       h('span', { class: 'brand-word' }, 'Ro', h('b', {}, 'Shop'))),
     h('div', { class: 'spacer' }),
     activity.chip(),
@@ -37,11 +38,13 @@ export function shell({ me, guild, active, content }) {
   const iconUrl = safeUrl(guild.iconUrl, ['https://cdn.discordapp.com/']);
   return h('div', { class: 'app' },
     topbar(me),
+    christmasBanner(), // only in December, and only until dismissed
     h('div', { class: 'shell' },
       h('nav', { class: 'sidebar', 'aria-label': 'Server navigation' },
         h('div', { class: 'server-card' },
           iconUrl ? h('img', { class: 'avatar lg', src: iconUrl, alt: '' }) : h('span', { class: 'avatar lg' }, guild.name.slice(0, 1).toUpperCase()),
           h('div', { class: 'server-meta' }, h('div', { class: 'shopname' }, guild.name), h('a', { class: 'faint', href: '#/' }, 'Switch server'))),
-        h('div', { class: 'nav' }, SECTIONS.filter(([, , ok]) => guild.registered && ok(guild)).map(([path, label, , glyph]) => h('a', { href: `#/g/${guild.id}${path}`, 'aria-current': path === active ? 'page' : null }, icon(glyph, { size: 18 }), h('span', {}, label))))),
+        h('div', { class: 'nav' }, SECTIONS.filter(([, , ok]) => guild.registered && ok(guild)).map(([path, label, , glyph]) => h('a', { href: `#/g/${guild.id}${path}`, 'aria-current': path === active ? 'page' : null }, icon(glyph, { size: 18 }), h('span', {}, label)))),
+        christmasGreeting()),
       h('main', { class: 'content' }, content)));
 }

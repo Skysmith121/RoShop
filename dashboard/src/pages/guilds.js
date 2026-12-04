@@ -1,4 +1,5 @@
 import { h, safeUrl } from '../components/ui.js';
+import { christmasBanner } from '../components/christmas.js';
 import { topbar } from '../components/shell.js';
 
 export function renderGuilds(ctx, root) {
@@ -13,7 +14,7 @@ export function renderGuilds(ctx, root) {
         h('a', { class: `btn ${g.registered ? '' : 'accent'}`, href: `#/g/${g.id}${g.registered ? '' : '/setup'}` }, g.registered ? 'Open dashboard' : 'Set up shop'),
         g.registered && !g.owner ? h('span', { class: 'faint' }, 'Access given by the server owner') : null);
     }));
-  root.append(topbar(me), h('main', { class: 'content' },
+  root.append(topbar(me), christmasBanner(), h('main', { class: 'content' },
     h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Your servers'), h('p', { class: 'muted' }, 'Pick the Discord server whose shop you want to manage.'))),
     list));
 }

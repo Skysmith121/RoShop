@@ -44,6 +44,7 @@ const ICONS = {
   alert: 'M12 4l9 16H3z M12 10v4 M12 17.2v.01',
   info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 11v5 M12 7.6v.01',
   palette: 'M12 3a9 9 0 1 0 0 18c1.2 0 2-.8 2-1.8 0-1.5-1.2-1.7-1.2-2.9 0-.9.7-1.6 1.7-1.6H17a4 4 0 0 0 4-4c0-4.2-4-7.7-9-7.7z M7.5 11v.01 M10 7.5v.01 M14.5 7.5v.01',
+  templates: 'M8 3h11v13H8z M5 7v14h11 M11 8h5 M11 12h5',
   bag: 'M5 8h14l-1 12H6z M9 8V6a3 3 0 0 1 6 0v2',
   chevron: 'M6 9l6 6 6-6',
   sync: 'M20 11a8 8 0 0 0-14.5-4.5L4 8 M4 4v4h4 M4 13a8 8 0 0 0 14.5 4.5L20 16 M20 20v-4h-4',
@@ -127,6 +128,21 @@ export function confirmDialog({ title, body, confirmLabel = 'Confirm', danger = 
         h('button', { class: `btn ${danger ? 'danger' : 'accent'}`, onclick: () => { dlg.close('yes'); } }, confirmLabel),
         h('button', { class: 'btn ghost', onclick: () => dlg.close('no') }, 'Cancel')));
     dlg.addEventListener('close', () => { resolve(dlg.returnValue === 'yes'); dlg.remove(); });
+    document.body.append(dlg);
+    dlg.showModal();
+  });
+}
+
+/**
+ * A dialog with several answers. `defaultId` is the safe one: it is highlighted, focused first, and is also the answer when the
+ * dialog is dismissed (Escape), so a stray tap on a phone never loses or overwrites work. Resolves with the chosen id.
+ */
+export function choiceDialog({ title, body, choices, defaultId }) {
+  return new Promise((resolve) => {
+    const dlg = h('dialog', {},
+      h('h3', {}, title), h('p', { class: 'muted' }, body),
+      h('div', { class: 'row' }, choices.map((c) => h('button', { class: `btn ${c.id === defaultId ? 'accent' : c.danger ? 'danger' : 'ghost'}`, type: 'button', 'data-choice': c.id, autofocus: c.id === defaultId, onclick: () => dlg.close(c.id) }, c.label))));
+    dlg.addEventListener('close', () => { resolve(dlg.returnValue || defaultId); dlg.remove(); });
     document.body.append(dlg);
     dlg.showModal();
   });

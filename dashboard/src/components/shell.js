@@ -26,6 +26,7 @@ const SECTIONS = [
   ['', 'Home', (g) => can(g, 'view'), 'overview'],
   ['/transactions', 'Transactions', (g) => can(g, 'transactions.history', 'archive.manage'), 'transactions'],
   ['/panel', 'Shop panel', (g) => can(g, 'panel.publish', 'settings.edit'), 'panel'],
+  ['/templates', 'Templates', (g) => can(g, 'settings.edit'), 'templates'],
   ['/settings', 'Settings', (g) => can(g, 'settings.edit'), 'settings'],
   ['/webhooks', 'Notifications', (g) => can(g, 'webhooks.manage'), 'bell'],
   ['/access', 'Access', (g) => g.owner === true, 'shield'],

@@ -222,6 +222,8 @@ export function validateShopConfig(input, previous = null) {
     out.paymentMethods.push({ id, label: label ?? '', instructions: instructions ?? '', enabled: m.enabled === true, qr: prevById.get(id)?.qr ?? null });
   });
 
+  // Saved Shop Templates are never set through the shop configuration: they are carried over untouched (see shared/shopTemplates.js).
+  if (Array.isArray(prev.shopTemplates) && prev.shopTemplates.length) out.shopTemplates = prev.shopTemplates;
   return { ok: errors.length === 0, value: out, errors };
 }
 

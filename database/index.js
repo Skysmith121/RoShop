@@ -107,6 +107,24 @@ export function createDatabase(d1, { now = () => new Date().toISOString(), logge
     return changes === 1;
   }
 
+  /**
+   * Replace ONLY the `services` list of a shop (nothing else in its configuration is written), and only if the shop was not
+   * changed since `ifUpdatedAt` (when given). Returns { ok, updatedAt }.
+   */
+  async function setShopServices(guildId, services, { ifUpdatedAt = null } = {}) {
+    const t = now();
+    const { changes } = ifUpdatedAt === null
+      ? await q("UPDATE shops SET config = json_set(config, '$.services', json(?2)), updated_at = ?3 WHERE guild_id = ?1", [guildId, JSON.stringify(services), t])
+      : await q("UPDATE shops SET config = json_set(config, '$.services', json(?2)), updated_at = ?3 WHERE guild_id = ?1 AND updated_at = ?4", [guildId, JSON.stringify(services), t, ifUpdatedAt]);
+    return { ok: changes === 1, updatedAt: t };
+  }
+
+  /** Replace ONLY the saved Shop Templates. The shop's live configuration (and its updated time) is not touched. */
+  async function setShopTemplates(guildId, templates) {
+    const { changes } = await q("UPDATE shops SET config = json_set(config, '$.shopTemplates', json(?2)) WHERE guild_id = ?1", [guildId, JSON.stringify(templates)]);
+    return changes === 1;
+  }
+
   // ------------------------------------------------------------------ transactions
   async function findTransaction(guildId, referenceId) {
     const { rows } = await q('SELECT outcome, processed_at FROM transactions WHERE guild_id = ?1 AND reference_id = ?2', [guildId, referenceId]);
@@ -315,7 +333,7 @@ export function createDatabase(d1, { now = () => new Date().toISOString(), logge
     snapshots: createSnapshotStore(q, { now }),
     sessions: createSessionStore(q, { now }),
     webhooks: createWebhookStore(q, { now }),
-    getShop, getShopsByIds, listShops, registeredGuildIds, createShop, updateShopConfig,
+    getShop, getShopsByIds, listShops, registeredGuildIds, createShop, updateShopConfig, setShopServices, setShopTemplates,
     recordTransaction, listTransactions, getStats,
     getOpenBatch, getBatch, countUntagged, prepareArchive, buildArchiveFile, confirmArchive, cleanupBatch, recoverArchives,
   };

@@ -44,13 +44,15 @@ export function createBotApi({ db, config, vault, notifier, logger, now = () => 
     return asJson({ status, error: status }, 409);
   }
 
-  const listShops = async () => asJson({ shops: (await db.listShops()).map((s) => ({ guildId: s.guildId, config: s.config })) });
+  // Saved Shop Templates are dashboard-only drafts: the bot never receives them.
+  const forBot = ({ shopTemplates, ...config }) => config;
+  const listShops = async () => asJson({ shops: (await db.listShops()).map((s) => ({ guildId: s.guildId, config: forBot(s.config) })) });
 
   async function getShop(guildId) {
     if (!SNOWFLAKE_RE.test(guildId)) throw new HttpError(400, 'bad_guild');
     const shop = await db.getShop(guildId);
     if (!shop) throw new HttpError(404, 'not_setup');
-    return asJson({ guildId: shop.guildId, config: shop.config });
+    return asJson({ guildId: shop.guildId, config: forBot(shop.config) });
   }
 
   async function savePaymentQr(body) {

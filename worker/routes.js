@@ -4,8 +4,9 @@
 import { evaluateBotStatus } from '../shared/botStatus.js';
 import { BOT_PERMISSION_BITS, SCOPES, SCOPE_LABELS, TASK_POLICY } from '../shared/constants.js';
 import { createRateLimiter } from '../shared/http.js';
-import { ARCHIVE_ID_RE } from '../shared/ids.js';
+import { ARCHIVE_ID_RE, ITEM_ID_RE } from '../shared/ids.js';
 import { scopesFor } from '../shared/rbac.js';
+import { applyToSlot, BUILT_IN_TEMPLATES, normalizeTemplates, TEMPLATE_LIMITS, uniqueTemplateName, validateTemplate, validateTemplateService } from '../shared/shopTemplates.js';
 import { createDefaultConfig, isSnowflake, validateRbacInput, validateShopConfig, validateTaskPayload } from '../shared/validation.js';
 import { HttpError } from './http.js';
 import { createRobloxGameLookup } from './roblox.js';
@@ -21,7 +22,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const iconUrl = (kind, id, hash) => (hash ? `https://cdn.discordapp.com/${kind}/${id}/${hash}.png?size=64` : null);
 const summarizeBatch = (b) => b && { archiveId: b.archiveId, status: b.status, recordCount: b.recordCount, successfulCount: b.successfulCount, failedCount: b.failedCount, createdAt: b.createdAt };
 /** Server-managed access settings are never sent to non-owner views. */
-const publicConfig = (config) => { const { rbac, ...rest } = config; return rest; };
+const publicConfig = (config) => { const { rbac, shopTemplates, ...rest } = config; return rest; }; // saved templates have their own routes
 
 export function registerApiRoutes({ router, db, config, auth, notifier, logger, now, robloxFetch }) {
   const testLimiter = createRateLimiter({ windowMs: 60_000, max: 3 });
@@ -180,6 +181,92 @@ export function registerApiRoutes({ router, db, config, auth, notifier, logger, 
       if (scopes.has('panel.publish')) { await enqueue('publish_panel', guildId, { guildId, channelId: after.panel.channelId, requestedBy: c.session.user.id }); panelUpdateQueued = true; } else panelStale = true;
     }
     return { config: publicConfig(after), syncTaskId: sync.taskId, panelUpdateQueued, panelStale };
+  });
+
+  // ------------------------------------------------------------------ shop templates
+  // Reusable service templates are drafts kept in the shop's stored configuration under `shopTemplates`. Browsing, creating, editing,
+  // duplicating and deleting them only touch that one key and NEVER queue a bot task. Only /templates/apply changes the live
+  // configuration: it replaces one service slot and queues one sync (and the usual panel update). All of it needs `settings.edit`.
+  const templatesView = (config) => {
+    const services = config.services;
+    return {
+      builtIn: BUILT_IN_TEMPLATES, custom: normalizeTemplates(config.shopTemplates),
+      slots: Array.from({ length: TEMPLATE_LIMITS.slots }, (_, i) => (services[i] ? { slot: i + 1, id: services[i].id, name: services[i].name, enabled: services[i].enabled } : { slot: i + 1, id: null, name: null, enabled: false, ready: i === services.length })),
+      limits: TEMPLATE_LIMITS,
+    };
+  };
+  const invalidTemplate = (errors) => ({ status: 400, body: { error: 'invalid_template', message: 'Some template settings are not valid.', details: errors } });
+
+  add('GET', '/api/guilds/:guild/templates', async (c) => {
+    const { shop } = await shopAccess(c, gid(c), { any: ['settings.edit'] });
+    return templatesView(shop.config);
+  });
+
+  add('POST', '/api/guilds/:guild/templates', async (c) => {
+    const guildId = gid(c);
+    const { shop } = await shopAccess(c, guildId, { any: ['settings.edit'] });
+    const list = normalizeTemplates(shop.config.shopTemplates);
+    need(list.length < TEMPLATE_LIMITS.templates, 409, 'too_many_templates', `You can save up to ${TEMPLATE_LIMITS.templates} templates.`);
+    const r = validateTemplate(c.body);
+    if (!r.ok) return invalidTemplate(r.errors);
+    // A new template is always a new entry. With autoRename (used by "Save as template" and "Duplicate") a taken name gets "(2)", "(3)"...
+    const name = c.body.autoRename === true ? uniqueTemplateName(r.value.name, list.map((t) => t.name)) : r.value.name;
+    const template = { ...r.value, name };
+    need(await db.setShopTemplates(guildId, [...list, template]), 404, 'not_setup');
+    return { status: 201, body: { template, renamed: name !== r.value.name } };
+  });
+
+  add('PUT', '/api/guilds/:guild/templates/:template', async (c) => {
+    const guildId = gid(c);
+    const { shop } = await shopAccess(c, guildId, { any: ['settings.edit'] });
+    const list = normalizeTemplates(shop.config.shopTemplates);
+    const i = ITEM_ID_RE.test(c.params.template) ? list.findIndex((t) => t.id === c.params.template) : -1;
+    need(i >= 0, 404, 'no_such_template', 'That template does not exist.');
+    const r = validateTemplate(c.body, { id: list[i].id });
+    if (!r.ok) return invalidTemplate(r.errors);
+    need(await db.setShopTemplates(guildId, list.map((t, j) => (j === i ? r.value : t))), 404, 'not_setup');
+    return { template: r.value };
+  });
+
+  add('DELETE', '/api/guilds/:guild/templates/:template', async (c) => {
+    const guildId = gid(c);
+    const { shop } = await shopAccess(c, guildId, { any: ['settings.edit'] });
+    const list = normalizeTemplates(shop.config.shopTemplates);
+    need(ITEM_ID_RE.test(c.params.template) && list.some((t) => t.id === c.params.template), 404, 'no_such_template', 'That template does not exist.');
+    need(await db.setShopTemplates(guildId, list.filter((t) => t.id !== c.params.template)), 404, 'not_setup');
+    return { deleted: c.params.template };
+  });
+
+  // Apply the (possibly modified) service to ONE slot: { service, slot, expectedServiceId, confirmReplace, enabled? }.
+  add('POST', '/api/guilds/:guild/templates/apply', async (c) => {
+    const guildId = gid(c);
+    const { shop, scopes } = await shopAccess(c, guildId, { any: ['settings.edit'] });
+    const svc = validateTemplateService(c.body.service);
+    if (!svc.ok) return invalidTemplate(svc.errors);
+    const before = shop.config;
+    const applied = applyToSlot(before.services, { slot: c.body.slot, service: svc.value, expectedServiceId: c.body.expectedServiceId ?? null, confirmReplace: c.body.confirmReplace === true, enabled: c.body.enabled });
+    if (!applied.ok) return { status: applied.status, body: { error: applied.code, message: applied.message } };
+    // The same checks as a normal save. Only the services list is written, and only if the shop has not changed since it was read.
+    const after = validateShopConfig({ ...before, services: applied.services }, before);
+    if (!after.ok) return { status: 400, body: { error: 'invalid_config', message: 'Some settings are not valid.', details: after.errors } };
+    const written = await db.setShopServices(guildId, after.value.services, { ifUpdatedAt: shop.updatedAt });
+    need(written.ok, 409, 'config_changed', 'The shop settings changed while you were working. Reload the page and apply the template again.');
+
+    // One consolidated update to the bot: one sync task (plus the usual panel update). If it cannot be queued, the previous services are put back.
+    let sync; let panelUpdateQueued = false; let panelStale = false;
+    try {
+      sync = await enqueue('sync_shop', guildId, { guildId });
+      const panelChanged = !same(after.value.services, before.services);
+      if (before.panel && panelChanged) {
+        if (scopes.has('panel.publish')) { await enqueue('publish_panel', guildId, { guildId, channelId: before.panel.channelId, requestedBy: c.session.user.id }); panelUpdateQueued = true; } else panelStale = true;
+      }
+    } catch (e) {
+      await db.setShopServices(guildId, before.services, { ifUpdatedAt: written.updatedAt }).catch((err) => logger.error('template rollback failed', { guildId, error: String(err?.message ?? err) }));
+      logger.error('template apply could not be queued', { guildId, error: String(e?.message ?? e) });
+      throw new HttpError(502, 'sync_failed', 'The update could not be sent to the bot, so nothing was changed. Your previous services are still active. Try again in a moment.');
+    }
+    const live = { ...before, services: after.value.services };
+    return { applied: { slot: applied.slot, replaced: applied.replaced, serviceId: applied.serviceId }, config: publicConfig(live), ...templatesView(live), syncTaskId: sync.taskId, panelUpdateQueued, panelStale };
   });
 
   add('POST', '/api/guilds/:guild/panel/publish', async (c) => {

@@ -6,7 +6,10 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const SCHEMA = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../database/schema/0001_initial.sql'), 'utf8');
+const SCHEMA_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../database/schema');
+// fresh.sql (every table the Worker needs) plus the old heartbeat table, which the Render bot's code still writes until it is removed.
+const LEGACY = 'CREATE TABLE IF NOT EXISTS heartbeat (id INTEGER PRIMARY KEY CHECK (id = 1), last_seen_at TEXT NOT NULL, discord_state TEXT, bot_version TEXT);';
+const SCHEMA = `${readFileSync(join(SCHEMA_DIR, 'fresh.sql'), 'utf8')}\n${LEGACY}`;
 
 export function createFakeD1Binding({ failures = [], schema = true } = {}) {
   const sqlite = new DatabaseSync(':memory:');
@@ -21,6 +24,15 @@ export function createFakeD1Binding({ failures = [], schema = true } = {}) {
     calls,
     state,
     failNext(predicate, times) { state.predicate = predicate; state.failTimes = times; },
+    async batch(statements) { // like D1: one transaction, all or nothing
+      sqlite.exec('BEGIN');
+      try {
+        const out = [];
+        for (const st of statements) out.push(await st.all());
+        sqlite.exec('COMMIT');
+        return out;
+      } catch (e) { sqlite.exec('ROLLBACK'); throw e; }
+    },
     prepare(sql) {
       let bound = [];
       const stmt = {

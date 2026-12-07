@@ -4,15 +4,20 @@ Discord-first shop management for Roblox sellers. Customers order inside Discord
 private tickets; the owner runs the shop from a web dashboard.
 
 * **Dashboard**: a Cloudflare **Worker** (web pages, API, Discord login) with a Cloudflare **D1** database.
-* **Bot**: a Node.js Discord bot (discord.js) hosted on **Render**.
-* The dashboard never calls the bot, and the bot holds no database credentials. The bot makes **outbound** calls
-  only: it claims queued tasks, reports results, records transactions and publishes channel/role names.
+* **Discord side**: the same Worker. Discord sends commands, buttons and forms to `POST /discord` (signature-checked, no
+  Gateway, no bot process); the Worker answers at once and finishes the work afterwards, calling Discord's REST API directly.
+* Orders, tickets, click locks, drafts and timers live in D1; the existing five-minute cron trigger closes, retries and cleans up.
+
+> **Existing production deployments:** Do not edit `wrangler.jsonc` or run `database/schema/delete.sql` or
+> `database/schema/fresh.sql` against the production D1 database. This overhaul adds tables and changes the
+> `guild_snapshots` schema; see [docs/DEPLOY.md](docs/DEPLOY.md) for the required manual, non-destructive migration
+> assessment and the configured Discord Interactions Endpoint URL.
 
 ```
- owner/staff browser ──▶  Cloudflare Worker  ◀── signed HTTPS (outbound only) ──  Discord bot (Render)
-                              │  (web pages, API, login, queue)                        │
-                              ▼                                                        ▼
-                        Cloudflare D1                                               Discord
+ owner/staff browser ──▶  Cloudflare Worker  ◀── signed interactions (Discord → POST /discord) ──  Discord
+                              │  (pages, API, login, tickets, cron)                              ▲
+                              ▼                                                                  │
+                        Cloudflare D1                          Worker ── REST (Bot token) ───────┘
 ```
 
 ## What it does
@@ -47,11 +52,11 @@ private tickets; the owner runs the shop from a web dashboard.
 
 ## Privacy
 
-D1 holds: shop settings, resolved-transaction records (reference ID, outcome, time), archive bookkeeping, the task queue,
-channel/role names for the dashboard's pickers, the bot's heartbeat, login sessions (identity and login time only, with the
-user's Discord token **encrypted**), one-time request nonces, and the notification webhook (token **encrypted**).
-It holds **no** customer names, Roblox usernames, order details, ticket text, payment proof or payment credentials.
-Those live only in the private Discord ticket. Notifications never include them either.
+D1 holds shop settings, resolved-transaction records, task and ticket state, channel/role names for the dashboard's
+pickers, temporary order-confirmation drafts (which expire), login sessions (with the user's Discord token **encrypted**),
+one-time request nonces, and the notification webhook (token **encrypted**). The ticket's order message and payment-proof
+image stay in the private Discord channel; D1 stores ticket identifiers and workflow state, not the image or message text.
+Notifications never include customer order details or payment proof.
 
 ## Set it up
 
@@ -64,14 +69,14 @@ Those live only in the private Discord ticket. Notifications never include them 
 | Path | What it is |
 |---|---|
 | `worker/` | The Cloudflare Worker: pipeline, login, live authorization, dashboard API, signed bot API, notifications, scheduled maintenance |
-| `database/` | Database code and `schema/0001_initial.sql` (the nine tables, applied by hand once) |
+| `database/` | Database code and `schema/fresh.sql` (the thirteen tables), `delete.sql` (wipe) and `verify.sql`, applied by hand |
 | `bot/` | The Discord bot: tickets, queue worker, webhooks, snapshots, recovery |
 | `shared/` | Code used by both: constants, validation, permissions (RBAC), encryption, request signing |
 | `dashboard/` | The web pages (plain HTML/CSS/JS, no build step) |
 | `verify/` | Staging verification Worker (run against a throwaway staging database only) |
 | `test/` | Automated tests (simulated Cloudflare/Discord) and a real-browser UI check |
 | `wrangler.jsonc` | Worker configuration (production and `staging`) |
-| `render.yaml` | Render configuration for the bot |
+| `render.yaml` | Old Render configuration (not used once Discord points at the Worker) |
 
 ## Everyday commands
 
@@ -83,12 +88,13 @@ npm run test:ui       # real-browser check (needs Python Playwright and Chromium
 
 ## Troubleshooting
 
-* **Dashboard says "not configured correctly"** - a Worker setting or secret is missing or invalid. Check `BASE_URL`,
-  `DISCORD_CLIENT_ID` and the three secrets. Values are never shown in the error.
-* **`/health/database` says `schema_missing`** - paste `database/schema/0001_initial.sql` into the D1 console.
-* **"Bot offline" on the dashboard** - the bot has not contacted the Worker for 90 seconds. Check Render logs and
-  that `DASHBOARD_URL` and `BOT_TO_DASHBOARD_SECRET` match the Worker.
+* **Dashboard says "not configured correctly"** - a Worker setting or secret is missing or invalid. Check the required
+  Worker settings and secrets listed in [docs/DEPLOY.md](docs/DEPLOY.md). Values are never shown in the error.
+* **`/health/database` says `schema_missing`** - inspect the deployed schema and prepare a reviewed, non-destructive
+  migration. Do not run `database/schema/delete.sql` or `database/schema/fresh.sql` against an existing database.
+* **Status dot offline on the dashboard** - Discord has not contacted `POST /discord` yet. Check `DISCORD_PUBLIC_KEY` and
+  `DISCORD_TOKEN`, the Interactions Endpoint URL in the Developer Portal, and that commands were registered.
 * **Login fails** - the redirect URL in the Discord Developer Portal must be exactly `BASE_URL/auth/callback`.
-* **Payment Proof says "unavailable"** - switch on **Message Content Intent** for the bot in the Developer Portal and restart the bot.
+* **Payment Proof says "unavailable"** - switch on **Message Content Intent** for the application in the Developer Portal.
 * **Someone cannot open the dashboard** - the owner must grant their role access on the Access page. Being an
   administrator in Discord is not enough.

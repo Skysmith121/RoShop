@@ -10,7 +10,7 @@ test('the schema check names every missing table, and passes once the SQL has be
   const { db } = await makeDb({ schema: false });
   const before = await db.schemaStatus();
   assert.equal(before.ok, false);
-  assert.equal(before.missing.length, 9);
+  assert.equal(before.missing.length, 13);
   const { db: ready } = await makeDb();
   assert.deepEqual(await ready.schemaStatus(), { ok: true, missing: [] });
 });

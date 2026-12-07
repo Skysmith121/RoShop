@@ -13,7 +13,7 @@ const ARCHIVE_STATUS = { not_found: 404, already_completed: 410, not_ready: 409,
 // The dashboard files, plus the three public information pages (served from dashboard/terms.html, privacy.html and docs.html).
 const STATIC_OK = /^\/(index\.html|src\/|public\/|(terms|privacy|docs)\/?$)/;
 
-export function createWorkerApp({ config, db, vault, discord, auth, notifier, logger, assets, externalLimiters = {}, robloxFetch, now = () => Date.now() }) {
+export function createWorkerApp({ config, db, vault, discord, auth, notifier, logger, assets, interactions, taskRunner, externalLimiters = {}, robloxFetch, now = () => Date.now() }) {
   const secure = config.baseUrl.startsWith('https:');
   const local = {
     api: createRateLimiter({ windowMs: 60_000, max: 300 }),
@@ -38,7 +38,7 @@ export function createWorkerApp({ config, db, vault, discord, auth, notifier, lo
 
   const api = createRouter();
   const internal = createRouter();
-  registerApiRoutes({ router: api, db, config, auth, notifier, logger, now, robloxFetch });
+  registerApiRoutes({ router: api, db, config, auth, notifier, logger, now, robloxFetch, refreshGuild: taskRunner ? taskRunner.refreshGuild : null });
   const bot = createBotApi({ db, config, vault, notifier, logger, now });
   internal.add('POST', '/internal/transactions', (c) => bot.recordTransaction(c.body, c.ctx));
   internal.add('GET', '/internal/shops', () => bot.listShops());
@@ -95,7 +95,8 @@ export function createWorkerApp({ config, db, vault, discord, auth, notifier, lo
           if (ping) { const schema = await db.schemaStatus(); state = schema.ok ? { database: 'ok' } : { database: 'schema_missing', missing: schema.missing }; }
         } catch { state = { database: 'unavailable' }; }
         response = json(state.database === 'ok' ? 200 : 503, { http: 'ok', ...state });
-      } else if (pathname.startsWith('/auth/')) response = await handleAuth(request, url, method, ip, ctx);
+      } else if (pathname === '/discord' && interactions) response = await interactions.handle(request, ctx); // Discord HTTP Interactions (signed by Discord, no session)
+      else if (pathname.startsWith('/auth/')) response = await handleAuth(request, url, method, ip, ctx);
       else if (pathname.startsWith('/internal/')) response = await handleInternal(request, url, method, ip, ctx);
       else if (pathname.startsWith('/api/')) response = await handleApi(request, url, method, ip, ctx);
       else if ((method === 'GET') && STATIC_OK.test(pathname === '/' ? '/index.html' : pathname)) {
@@ -185,6 +186,8 @@ export function createWorkerApp({ config, db, vault, discord, auth, notifier, lo
       body = parseJson(await readText(request, 128 * 1024));
     }
     const result = await found.route.handler({ request, url, params: found.params, body, session, az: auth.forRequest(session), ctx });
+    // A change that queued dashboard work (setup, sync, publish, webhook) is carried out right away, after the reply is sent.
+    if (taskRunner && method !== 'GET') ctx.waitUntil(taskRunner.drain().catch((e) => logger.warn('could not run queued tasks', { error: e })));
     return toResponse(result);
   }
 

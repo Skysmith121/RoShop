@@ -6,6 +6,8 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { ARCHIVE_THRESHOLD } from '../shared/constants.js';
 import { newArchiveId } from '../shared/ids.js';
 import { silentLogger } from '../shared/logger.js';
+import { createEndpointStatusStore } from './endpointStatus.js';
+import { createTicketStore } from './tickets.js';
 import { createSessionStore } from './sessions.js';
 import { createSnapshotStore } from './snapshots.js';
 import { createTaskStore } from './tasks.js';
@@ -14,7 +16,8 @@ import { createWebhookStore } from './webhooks.js';
 export { D1Error } from './errors.js';
 
 export const REQUIRED_TABLES = Object.freeze([
-  'shops', 'archive_batches', 'transactions', 'bot_tasks', 'guild_snapshots', 'heartbeat', 'sessions', 'request_nonces', 'shop_webhooks',
+  'shops', 'archive_batches', 'transactions', 'bot_tasks', 'guild_snapshots', 'endpoint_status', 'sessions', 'request_nonces', 'shop_webhooks',
+  'tickets', 'ticket_locks', 'order_drafts', 'ticket_timers',
 ]);
 
 export class ArchiveError extends Error {
@@ -54,7 +57,7 @@ export function createDatabase(d1, { now = () => new Date().toISOString(), logge
     return rows[0]?.ok === 1 || rows[0]?.ok === '1';
   }
 
-  /** The schema is applied by hand (database/schema/0001_initial.sql). This only checks it is there. */
+  /** The schema is applied by hand (database/schema/fresh.sql). This only checks it is there. */
   async function schemaStatus() {
     const { rows } = await q(`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${REQUIRED_TABLES.map(() => '?').join(',')})`, [...REQUIRED_TABLES]);
     const present = new Set(rows.map((r) => r.name));
@@ -331,6 +334,9 @@ export function createDatabase(d1, { now = () => new Date().toISOString(), logge
     ping, schemaStatus,
     tasks: createTaskStore(q, { now }),
     snapshots: createSnapshotStore(q, { now }),
+    endpoint: createEndpointStatusStore(q, { now }),
+    tickets: createTicketStore({ q, batch: (statements) => d1.batch(statements) }),
+    batch: (statements) => d1.batch(statements),
     sessions: createSessionStore(q, { now }),
     webhooks: createWebhookStore(q, { now }),
     getShop, getShopsByIds, listShops, registeredGuildIds, createShop, updateShopConfig, setShopServices, setShopTemplates,

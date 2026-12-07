@@ -410,7 +410,6 @@ test('health: HTTP and Discord status are reported separately and follow the con
     let d = await get('/health/discord');
     assert.equal(d.status, 200); // the harness already emitted ready
     assert.equal(d.body.discord, 'ready');
-    assert.equal(d.body.messageContent, true);
     c.emit('shardDisconnect', { code: 1006 }, 0);
     d = await get('/health/discord');
     assert.equal(d.status, 503);

@@ -18,7 +18,7 @@ test('health endpoints: database check reports a missing schema instead of crash
   assert.equal(res.status, 503);
   const body = await res.json();
   assert.equal(body.database, 'schema_missing');
-  assert.equal(body.missing.length, 9);
+  assert.equal(body.missing.length, 13);
 });
 
 test('security headers on every response, and only allow-listed static paths are served', async () => {

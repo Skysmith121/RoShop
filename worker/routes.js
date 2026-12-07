@@ -1,7 +1,7 @@
 // Dashboard API (session required). Every route authorises against CURRENT Discord membership and the
 // owner's stored role grants (see auth.forRequest().access). Anything uncertain fails closed.
 
-import { evaluateBotStatus } from '../shared/botStatus.js';
+import { evaluateBotStatus, evaluateEndpointStatus } from '../shared/botStatus.js';
 import { BOT_PERMISSION_BITS, SCOPES, SCOPE_LABELS, TASK_POLICY } from '../shared/constants.js';
 import { createRateLimiter } from '../shared/http.js';
 import { ARCHIVE_ID_RE, ITEM_ID_RE } from '../shared/ids.js';
@@ -24,7 +24,10 @@ const summarizeBatch = (b) => b && { archiveId: b.archiveId, status: b.status, r
 /** Server-managed access settings are never sent to non-owner views. */
 const publicConfig = (config) => { const { rbac, shopTemplates, ...rest } = config; return rest; }; // saved templates have their own routes
 
-export function registerApiRoutes({ router, db, config, auth, notifier, logger, now, robloxFetch }) {
+export function registerApiRoutes({ router, db, config, auth, notifier, logger, now, robloxFetch, refreshGuild = null }) {
+  // Once the Discord public key is set RoShop runs on HTTP Interactions: the status indicator reads the endpoint, not a bot heartbeat.
+  const httpMode = Boolean(config.discordPublicKey);
+  const endpointStatus = async () => evaluateEndpointStatus(await db.endpoint.get(), { configured: Boolean(config.discordPublicKey && config.discordToken) }, now());
   const testLimiter = createRateLimiter({ windowMs: 60_000, max: 3 });
   const robloxLimiter = createRateLimiter({ windowMs: 60_000, max: 20 });
   const robloxGames = createRobloxGameLookup({ fetchImpl: robloxFetch });
@@ -56,7 +59,12 @@ export function registerApiRoutes({ router, db, config, auth, notifier, logger, 
   }
 
   async function snapshotOrFail(guildId) {
-    const snap = await db.snapshots.get(guildId);
+    let snap = await db.snapshots.get(guildId);
+    // The cached copy is read from Discord on demand: when it is missing or past its time, refresh it now (3 reads) instead of showing stale names.
+    if (refreshGuild && (!snap || Date.parse(snap.expiresAt ?? '') <= now())) {
+      await refreshGuild(guildId).catch((e) => logger.warn('could not refresh the server info', { guildId, error: e }));
+      snap = await db.snapshots.get(guildId);
+    }
     need(snap?.botPresent, 409, 'bot_not_in_guild', 'The bot is not in this server yet.');
     return snap;
   }
@@ -96,11 +104,11 @@ export function registerApiRoutes({ router, db, config, auth, notifier, logger, 
     const guildId = gid(c);
     const shop = await db.getShop(guildId);
     const { scopes } = shop ? await c.az.access(guildId, { any: ['view'], config: shop.config }) : await c.az.access(guildId, { ownerOnly: true });
-    const [isOwner, snap, hb] = await Promise.all([c.az.isOwner(guildId), db.snapshots.get(guildId), db.snapshots.getHeartbeat()]);
+    const [isOwner, snap, hb] = await Promise.all([c.az.isOwner(guildId), db.snapshots.get(guildId), httpMode ? null : db.snapshots.getHeartbeat()]);
     return {
       registered: Boolean(shop), isOwner, scopes: [...scopes], inviteUrl: inviteUrl(guildId),
       botPresent: snap ? snap.botPresent : null,
-      botOnline: hb ? now() - Date.parse(hb.lastSeenAt) < BOT_ONLINE_MS : false,
+      botOnline: httpMode ? (await endpointStatus()).state === 'online' : (hb ? now() - Date.parse(hb.lastSeenAt) < BOT_ONLINE_MS : false),
     };
   });
 
@@ -109,7 +117,7 @@ export function registerApiRoutes({ router, db, config, auth, notifier, logger, 
     const guildId = gid(c);
     const shop = await db.getShop(guildId);
     if (shop) await c.az.access(guildId, { any: ['view'], config: shop.config }); else await c.az.access(guildId, { ownerOnly: true });
-    return evaluateBotStatus(await db.snapshots.getHeartbeat(), now());
+    return httpMode ? endpointStatus() : evaluateBotStatus(await db.snapshots.getHeartbeat(), now());
   });
 
   add('GET', '/api/guilds/:guild/discord', async (c) => {

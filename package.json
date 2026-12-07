@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start:bot": "node bot/index.js",
+    "register-commands": "node scripts/register-commands.js",
     "test": "node --test --no-warnings test/*.test.js",
     "dev:ui": "node --no-warnings test/browser/devServer.js 4173",
     "test:ui": "python3 test/browser/ui_check.py"

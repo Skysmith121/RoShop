@@ -33,5 +33,19 @@ export function createD1BindingClient(binding, { retryDelaysMs = [150, 600], sle
     }
   }
 
-  return { query };
+  /** statements: [{ sql, params }]. One atomic transaction (all or nothing); results come back in the same order. */
+  async function batch(statements) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const results = await binding.batch(statements.map((s) => binding.prepare(s.sql).bind(...(s.params ?? []).map(normalize))));
+        return results.map((r) => ({ rows: r.results ?? [], changes: Number(r.meta?.changes ?? 0) }));
+      } catch (e) {
+        const err = toD1Error(e); // an atomic batch that failed changed nothing, so repeating it is safe
+        if (!err.retriable || attempt >= retryDelaysMs.length) throw err;
+        await sleep(retryDelaysMs[attempt]);
+      }
+    }
+  }
+
+  return { query, batch };
 }

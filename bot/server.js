@@ -12,7 +12,7 @@ export function createBotServer({ runtime, logger }) {
     const send = (code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
     const path = (req.url ?? '').split('?')[0];
     if (req.method === 'GET' && path === '/health') return send(200, { http: 'ok' });
-    if (req.method === 'GET' && path === '/health/discord') { const s = status(); return send(s.ready ? 200 : 503, s); }
+    if (req.method === 'GET' && path === '/health/discord') { const s = status(); return send(s.ready ? 200 : 503, { discord: s.discord }); }
     return send(404, { error: 'not_found' });
   });
   server.requestTimeout = 10_000;

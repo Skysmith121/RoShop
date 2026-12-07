@@ -71,11 +71,16 @@ export function loadWorkerConfig(env) {
     discordClientSecret: r.str('DISCORD_CLIENT_SECRET', { min: 20 }),
     discordApiBase: r.str('DISCORD_API_BASE', { required: false, fallback: 'https://discord.com/api/v10' }),
     botToDashboardSecret: r.str('BOT_TO_DASHBOARD_SECRET', { min: 32 }),
+    // Discord HTTP Interactions. Optional while the old Render bot still exists: without them POST /discord answers 503.
+    discordToken: r.str('DISCORD_TOKEN', { required: false, min: 30, fallback: '' }),
+    discordPublicKey: r.str('DISCORD_PUBLIC_KEY', { required: false, fallback: '' }).toLowerCase(),
+    allowOwnerSelfResolve: r.bool('ALLOW_OWNER_SELF_RESOLVE', false), // testing aid: lets the owner resolve their own order
     encryptionKey: r.str('ENCRYPTION_KEY', { min: 32 }),
     encryptionKeyVersion: Number(r.str('ENCRYPTION_KEY_VERSION', { required: false, fallback: '1' })),
     encryptionKeyPrevious: r.str('ENCRYPTION_KEY_PREVIOUS', { required: false, fallback: '' }),
     encryptionKeyPreviousVersion: Number(r.str('ENCRYPTION_KEY_PREVIOUS_VERSION', { required: false, fallback: '0' })),
   };
+  if (cfg.discordPublicKey && !/^[0-9a-f]{64}$/.test(cfg.discordPublicKey)) problems.push('DISCORD_PUBLIC_KEY must be the 64-character hex Public Key from the Discord Developer Portal');
   if (cfg.discordClientId && !/^\d{17,20}$/.test(cfg.discordClientId)) problems.push('DISCORD_CLIENT_ID must be the numeric Application ID');
   if (!Number.isInteger(cfg.encryptionKeyVersion) || cfg.encryptionKeyVersion < 1) problems.push('ENCRYPTION_KEY_VERSION must be a positive whole number');
   if (cfg.encryptionKeyPrevious && cfg.encryptionKeyPrevious.length < 32) problems.push('ENCRYPTION_KEY_PREVIOUS is too short (at least 32 characters)');

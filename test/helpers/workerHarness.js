@@ -83,14 +83,14 @@ export function createFakeDiscord() {
   return f;
 }
 
-export async function makeWorker({ schema = true, nowMs = Date.UTC(2026, 10, 27, 12, 0, 0), baseUrl = BASE, assets: assetsOverride } = {}) {
+export async function makeWorker({ schema = true, nowMs = Date.UTC(2026, 10, 27, 12, 0, 0), baseUrl = BASE, assets: assetsOverride, env: extraEnv = {}, runner = null } = {}) {
   const binding = createFakeD1Binding({ schema });
   const clock = { t: nowMs };
   const iso = () => new Date(clock.t).toISOString();
   const db = createDatabase(createD1BindingClient(binding, { retryDelaysMs: [0], sleep: async () => {} }), { now: iso, logger: silentLogger });
   const config = loadWorkerConfig({
     NODE_ENV: 'test', BASE_URL: baseUrl, DISCORD_CLIENT_ID: '900000000000000001', DISCORD_CLIENT_SECRET: 's'.repeat(32),
-    BOT_TO_DASHBOARD_SECRET: BOT_SECRET, ENCRYPTION_KEY: ENC_KEY, DISCORD_API_BASE: API,
+    BOT_TO_DASHBOARD_SECRET: BOT_SECRET, ENCRYPTION_KEY: ENC_KEY, DISCORD_API_BASE: API, ...extraEnv,
   });
   const vault = createVault({ secret: ENC_KEY });
   const fake = createFakeDiscord();
@@ -100,7 +100,8 @@ export async function makeWorker({ schema = true, nowMs = Date.UTC(2026, 10, 27,
   const sleeps = [];
   const notifier = createNotifier({ db, vault, apiBase: API, logger: silentLogger, fetchImpl: fake.fetchImpl, sleep: async (ms) => { sleeps.push(ms); } });
   const assets = assetsOverride ?? { fetch: async (req) => new Response(`asset:${new URL(req.url).pathname}`, { status: 200, headers: { 'content-type': 'text/html' } }) };
-  const app = createWorkerApp({ config, db, vault, discord, auth, notifier, logger: process.env.DEBUG_WORKER ? console_logger : silentLogger, assets, now });
+  const taskRunner = runner ? runner({ db, config, vault, notifier }) : undefined; // optional: the Worker's own task runner, for tests of that path
+  const app = createWorkerApp({ config, db, vault, discord, auth, notifier, logger: process.env.DEBUG_WORKER ? console_logger : silentLogger, assets, taskRunner, now });
 
   const pending = [];
   const ctx = { waitUntil: (p) => pending.push(Promise.resolve(p).catch(() => {})) };

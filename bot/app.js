@@ -20,6 +20,9 @@ import { createSnapshotPublisher } from './snapshots.js';
 const sleepDefault = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const SWEEP_MS = 60_000; // retry unresolved transactions that have no attempt in flight
 const RESCAN_MS = 15 * 60_000; // re-read tickets from Discord
+const WATCHDOG_MS = 2 * 60_000; // how often the live Discord connection is checked
+const WATCHDOG_TIMEOUT_MS = 15_000; // a Discord API call slower than this counts as a failed check
+const WATCHDOG_MAX_FAILS = 3; // consecutive failed checks (about 6 minutes) before the process exits so the host restarts it
 
 export function createBotApp({ config, djs, client, logger, fetchImpl = globalThis.fetch, sleep = sleepDefault, timers, messageContent = true, background = true, roblox = null }) {
   const runtime = createRuntime();
@@ -79,6 +82,35 @@ export function createBotApp({ config, djs, client, logger, fetchImpl = globalTh
     return false;
   }
 
+  /**
+   * Checks the REAL Discord connection, not just the events we were told about: the gateway status plus one small
+   * Discord API call with a timeout. A connection that went stale without any event would otherwise keep reporting "ready"
+   * while commands and tasks silently stop. Failures are logged and shown on /health/discord; after several in a row the
+   * process exits so the host restarts it. Runs independently of /health and any uptime pinger.
+   */
+  let watchdogFails = 0;
+  let watchdogTimer = null;
+  let fatalHandler = () => {};
+  async function watchdogCheck() {
+    let problem = null;
+    const status = client.ws?.status;
+    if (typeof status === 'number' && status !== 0) problem = `gateway status ${status}`;
+    else if (typeof client.rest?.get === 'function') {
+      let timer;
+      try {
+        await Promise.race([client.rest.get('/users/@me'), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer in ${WATCHDOG_TIMEOUT_MS / 1000}s`)), WATCHDOG_TIMEOUT_MS); })]);
+      } catch (e) { problem = `Discord API check failed: ${e?.message ?? e}`; } finally { clearTimeout(timer); }
+    }
+    if (!problem) {
+      if (watchdogFails) { watchdogFails = 0; runtime.setDiscordState('ready'); logger.info('discord watchdog: connection is healthy again'); }
+      return;
+    }
+    watchdogFails += 1;
+    runtime.setDiscordState('error', problem);
+    logger.warn('discord watchdog: connection check failed', { problem, failures: watchdogFails });
+    if (watchdogFails >= WATCHDOG_MAX_FAILS) { logger.error('discord watchdog: connection is stale; exiting so the host restarts the bot'); fatalHandler(); }
+  }
+
   /** Safety nets that make recovery independent of in-memory timers. */
   function startMaintenance() {
     if (intervals.length) return;
@@ -87,6 +119,9 @@ export function createBotApp({ config, djs, client, logger, fetchImpl = globalTh
       setIntervalFn(() => { tickets.rescan().catch((e) => logger.warn('ticket rescan failed', { error: e })); }, RESCAN_MS),
     ];
     for (const i of intervals) i.unref?.();
+    // Its own real timer (not the injectable one above): a connection check must never depend on the other jobs.
+    watchdogTimer = setInterval(() => { watchdogCheck().catch((e) => logger.warn('discord watchdog failed', { error: e })); }, WATCHDOG_MS);
+    watchdogTimer.unref?.();
   }
 
   async function afterReady() {
@@ -106,6 +141,7 @@ export function createBotApp({ config, djs, client, logger, fetchImpl = globalTh
 
   function attach({ onFatal = () => {} } = {}) {
     const E = djs.Events;
+    fatalHandler = onFatal;
     client.once(E.ClientReady, () => { runtime.setDiscordState('ready'); logger.info('discord ready'); afterReady(); });
     client.on(E.ShardReady, () => { runtime.setDiscordState('ready'); });
     client.on(E.ShardResume, () => { runtime.setDiscordState('ready'); logger.info('discord connection resumed'); afterResume(); });
@@ -153,6 +189,7 @@ export function createBotApp({ config, djs, client, logger, fetchImpl = globalTh
   async function stop() {
     stopping = true;
     for (const i of intervals) clearIntervalFn(i);
+    clearInterval(watchdogTimer);
     intervals = [];
     heartbeat.stop();
     snapshots.stop();

@@ -2,8 +2,9 @@
 //   Production deploy command: npx wrangler deploy
 //   Staging deploy command:    npx wrangler deploy --env staging
 // Values marked REPLACE_ are YOURS to fill in. Nothing here is invented. Secrets are NOT stored in this
-// file: set DISCORD_CLIENT_SECRET, BOT_TO_DASHBOARD_SECRET and ENCRYPTION_KEY in the Cloudflare dashboard
-// (Worker > Settings > Variables and Secrets).
+// file: set DISCORD_CLIENT_SECRET, DISCORD_TOKEN (the bot token), DISCORD_PUBLIC_KEY (the application's Public Key),
+// BOT_TO_DASHBOARD_SECRET (any random 32+ characters; no bot reads it any more) and ENCRYPTION_KEY in the Cloudflare
+// dashboard (Worker > Settings > Variables and Secrets). Discord talks to POST /discord; there is no bot process.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "roshop",
@@ -20,8 +21,8 @@
     { "binding": "DB", "database_name": "roshop-db", "database_id": "c56575f1-cbfc-43b4-bea4-d7b122cc8585" }
   ],
 
-  // Maintenance every 5 minutes: expire old tasks, purge nonces, revoke and delete expired sessions.
-  "triggers": { "crons": ["*/5 * * * *"] },
+  // Maintenance every 3 minutes: expire old tasks, purge nonces, revoke and delete expired sessions.
+  "triggers": { "crons": ["*/3 * * * *"] },
 
   // Rate limiting (needs Wrangler 4.36 or newer). namespace_id values must be unique in YOUR Cloudflare
   // account: change them if another Worker of yours already uses them. Limits are per Cloudflare location.
@@ -49,7 +50,7 @@
       "d1_databases": [
         { "binding": "DB", "database_name": "roshop-staging", "database_id": "REPLACE_WITH_YOUR_STAGING_D1_DATABASE_ID" }
       ],
-      "triggers": { "crons": ["*/5 * * * *"] },
+      "triggers": { "crons": ["*/3 * * * *"] },
       "ratelimits": [
         { "name": "API_LIMITER", "namespace_id": "48211", "simple": { "limit": 120, "period": 60 } },
         { "name": "AUTH_LIMITER", "namespace_id": "48212", "simple": { "limit": 20, "period": 60 } }

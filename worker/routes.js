@@ -104,10 +104,22 @@ export function registerApiRoutes({ router, db, config, auth, notifier, logger, 
     const guildId = gid(c);
     const shop = await db.getShop(guildId);
     const { scopes } = shop ? await c.az.access(guildId, { any: ['view'], config: shop.config }) : await c.az.access(guildId, { ownerOnly: true });
-    const [isOwner, snap, hb] = await Promise.all([c.az.isOwner(guildId), db.snapshots.get(guildId), httpMode ? null : db.snapshots.getHeartbeat()]);
+    // Whether the bot is in the server is only ever learned from Discord, then cached. A cached "not in this server" must not outlive the
+    // person adding the bot, so it is re-read from Discord when asked for fresh (?fresh=1, the "check again" button), when it is missing or
+    // past its time, and whenever the cached answer is "absent". A failed read is reported (refreshFailed), never shown as "not present".
+    let snap = await db.snapshots.get(guildId);
+    const wantFresh = c.url.searchParams.get('fresh') === '1';
+    let refreshed = false; let refreshFailed = false;
+    if (refreshGuild && (wantFresh || !snap || !snap.botPresent || Date.parse(snap.expiresAt ?? '') <= now())) {
+      try { await refreshGuild(guildId); refreshed = true; snap = await db.snapshots.get(guildId); } catch (e) {
+        refreshFailed = true;
+        logger.warn('could not check whether the bot is in the server', { guildId, error: e });
+      }
+    }
+    const [isOwner, hb] = await Promise.all([c.az.isOwner(guildId), httpMode ? null : db.snapshots.getHeartbeat()]);
     return {
       registered: Boolean(shop), isOwner, scopes: [...scopes], inviteUrl: inviteUrl(guildId),
-      botPresent: snap ? snap.botPresent : null,
+      botPresent: snap ? snap.botPresent : null, refreshed, refreshFailed,
       botOnline: httpMode ? (await endpointStatus()).state === 'online' : (hb ? now() - Date.parse(hb.lastSeenAt) < BOT_ONLINE_MS : false),
     };
   });

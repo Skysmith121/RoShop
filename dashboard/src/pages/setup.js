@@ -33,13 +33,31 @@ export async function renderSetup(ctx, root, guild) {
   const form = { shopName: guild.name.slice(0, 80), description: '' };
   const stillHere = () => body.isConnected;
 
-  async function draw() {
-    setChildren(body, loading('Checking the bot…'));
+  /** Ask the Worker for the bot's state. `fresh` makes it re-read Discord instead of trusting its cached copy ("check again"). */
+  async function loadStatus(fresh) {
+    let status = await api('GET', `/api/guilds/${guild.id}/status${fresh ? '?fresh=1' : ''}`);
+    if (fresh && !status.refreshed && !status.refreshFailed) { // this deployment has no inline refresh: use the queued refresh task, then read again
+      const { taskId } = await api('POST', `/api/guilds/${guild.id}/refresh`);
+      const t = await waitForTask(guild.id, taskId, () => {}, { intervalMs: 1500, timeoutMs: 45_000, maxTroubleMs: 15_000, shouldStop: () => !stillHere() });
+      if (t.status === 'abandoned') return status;
+      if (t.status !== 'succeeded') status = { ...status, refreshFailed: true };
+      else status = await api('GET', `/api/guilds/${guild.id}/status`);
+    }
+    return status;
+  }
+
+  async function draw({ fresh = false } = {}) {
+    setChildren(body, loading(fresh ? 'Checking your server…' : 'Checking the bot…'));
     guide.set(['active', 'todo', 'todo']);
     let status;
-    try { status = await api('GET', `/api/guilds/${guild.id}/status`); } catch (e) { setChildren(body, errorBanner(e), h('button', { class: 'btn', type: 'button', onclick: draw }, 'Try again')); return; }
+    try { status = await loadStatus(fresh); } catch (e) { if (!stillHere()) return; setChildren(body, errorBanner(e), h('button', { class: 'btn', type: 'button', onclick: () => draw({ fresh }) }, 'Try again')); return; }
+    if (!stillHere()) return;
     if (status.registered) { // created already (for example in another tab): refresh what this page knows, then go
       try { await ctx.refreshMe(); location.hash = `#/g/${guild.id}`; } catch (e) { setChildren(body, errorBanner(e)); }
+      return;
+    }
+    if (status.botPresent !== true && status.refreshFailed) { // Discord could not be asked: say so instead of claiming the bot is missing
+      setChildren(body, banner('warn', 'Could not check your server with Discord just now. Nothing is wrong with your setup. Please try again in a moment.'), h('button', { class: 'btn', type: 'button', onclick: () => draw({ fresh: true }) }, 'Try again'));
       return;
     }
     clear(body);
@@ -49,7 +67,7 @@ export async function renderSetup(ctx, root, guild) {
         !status.botOnline ? banner('warn', 'The bot is offline right now. Once it is running and in your server, this page will let you continue.') : null,
         h('p', { class: 'muted' }, 'Add RoShop to this Discord server and accept the permissions it asks for. It needs them to create private ticket channels and a notification webhook.'),
         h('div', { class: 'row' }, invite ? h('a', { class: 'btn accent', id: 'invite', href: invite, target: '_blank', rel: 'noopener noreferrer' }, icon('bot', { size: 18 }), 'Add bot to server') : null,
-          h('button', { class: 'btn ghost', id: 'recheck', type: 'button', onclick: (e) => withBusy(e.currentTarget, draw) }, "I've added it, check again"))));
+          h('button', { class: 'btn ghost', id: 'recheck', type: 'button', onclick: (e) => withBusy(e.currentTarget, () => draw({ fresh: true })) }, "I've added it, check again"))));
       return;
     }
     guide.set(['done', 'active', 'todo']);

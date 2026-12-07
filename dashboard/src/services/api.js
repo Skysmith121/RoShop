@@ -14,6 +14,17 @@ export class ApiError extends Error {
 let csrfToken = null;
 export const setCsrf = (t) => { csrfToken = t; };
 
+// One place learns that the shared login ended (expired, revoked at Discord, or signed out elsewhere), so every page behaves the same:
+// the app shows the sign-in page once, instead of each page showing its own error. Only a session that was active can end, and the
+// notice fires once per session. A change that merely needs a recent login (reauth_required) is not an ended session.
+const endedListeners = new Set();
+export function onSessionEnded(fn) { endedListeners.add(fn); return () => endedListeners.delete(fn); }
+function sessionEnded() {
+  if (!csrfToken) return;
+  csrfToken = null;
+  for (const fn of endedListeners) { try { fn(); } catch { /* a broken listener must not break requests */ } }
+}
+
 // Real in-flight request count, so the page can show a loading indicator only while something is actually happening.
 // Background polling passes { quiet: true } so it does not make the indicator flicker.
 let inFlight = 0;
@@ -64,7 +75,10 @@ async function send(method, path, body, timeoutMs) {
   }
   let json = null;
   try { json = await res.json(); } catch { /* empty body */ }
-  if (!res.ok) throw new ApiError(res.status, json);
+  if (!res.ok) {
+    if (res.status === 401 && json?.error === 'unauthenticated') sessionEnded();
+    throw new ApiError(res.status, json);
+  }
   return json;
 }
 

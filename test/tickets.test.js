@@ -643,3 +643,39 @@ test('Discord is answered first: no read of D1 or Discord happens before the ans
   }
   await s.w.flush();
 });
+
+// ---------------------------------------------------------------- quieter background work
+
+test('a retry that fails the same way does not re-read and re-edit the ticket message every few minutes', async () => {
+  const s = await setup();
+  const t = await s.order(); await toFulfilling(s, t);
+  s.w.db.recordTransaction = async () => { throw new Error('d1 unavailable'); };
+  await s.staffPress(t, 'success', OWNER);
+  assert.match(s.fields(t.channelId, t.messageId)['▸ Notice'], /Saving the transaction record/, 'the first attempt tells staff once');
+  const touches = () => s.countCalls('PATCH', /^\/channels\/\d+\/messages\/\d+$/) + s.countCalls('GET', /^\/channels\/\d+\/messages\/\d+$/);
+  const before = touches();
+  for (let n = 0; n < 3; n += 1) { s.w.clock.t += 4 * 60_000; await s.tickets.runDueTimers(); }
+  assert.equal(touches(), before, 'three failed retries made no Discord requests for the notice that is already shown');
+  assert.equal((await s.ticketRow(t.channelId)).resolution.done, false, 'and the retry timer is still there for when the database is back');
+});
+
+test('the Message Content check is made once per cron run, however many unpaid tickets are due', async () => {
+  const s = await setup();
+  await s.order(CUSTOMER, 'userA'); await s.order('700000000000000012', 'userB'); await s.order('700000000000000013', 'userC');
+  s.state.contentIntent = false;
+  s.w.clock.t += 31 * 60_000;
+  const asks = () => s.countCalls('GET', /^\/applications\/@me$/);
+  const before = asks();
+  assert.equal((await s.tickets.runDueTimers()).due, 3);
+  assert.equal(asks() - before, 1);
+});
+
+test('a step that checks permission twice asks Discord who owns the server once', async () => {
+  const s = await setup();
+  const t = await s.order(); await toFulfilling(s, t);
+  const owners = () => s.countCalls('GET', /^\/guilds\/\d+$/);
+  const before = owners();
+  await s.staffPress(t, 'success', OWNER);
+  assert.equal(owners() - before, 1, 'the button check and the re-check under the lock share one live lookup');
+  assert.equal((await s.ticketRow(t.channelId)).status, 'Closed');
+});

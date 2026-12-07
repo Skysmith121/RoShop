@@ -1,4 +1,4 @@
-import { api, ApiError, setCsrf } from './services/api.js';
+import { api, ApiError, onSessionEnded, setCsrf } from './services/api.js';
 import { banner, clear, h } from './components/ui.js';
 import { visibleSections } from './components/shell.js';
 import { renderLogin } from './pages/login.js';
@@ -39,13 +39,15 @@ const PAGES = { '': renderHome, setup: renderSetup, transactions: renderTransact
 // Each render builds into its own detached view and is swapped in only if no newer render started,
 // so overlapping renders (for example a logout plus a hash change) can never duplicate the page.
 let renderSeq = 0;
+let endedNotice = false; // the next sign-in page explains that the session ended
+let signingOut = false;
 async function render() {
   const seq = ++renderSeq;
   const view = document.createElement('div');
   const commit = () => { if (seq === renderSeq) root.replaceChildren(view); };
   try {
     if (!ctx.me) await loadMe();
-    if (!ctx.me) { renderLogin(view, route().query); commit(); return; }
+    if (!ctx.me) { const q = endedNotice ? new URLSearchParams([['error', 'session_ended']]) : route().query; endedNotice = false; renderLogin(view, q); commit(); return; }
     const [first, guildId, section = ''] = route().parts;
     if (!first) { renderGuilds(ctx, view); commit(); return; }
     if (first === 'login') { location.hash = '#/'; return; }
@@ -66,18 +68,29 @@ async function render() {
   }
 }
 
+// Any request on any page that finds the shared session ended brings the person back to one sign-in page.
+onSessionEnded(() => {
+  if (signingOut || !ctx.me) return;
+  ctx.me = null; endedNotice = true;
+  render();
+});
+
 document.addEventListener('click', async (event) => {
   if (!event.target?.closest?.('#logout')) return;
+  signingOut = true;
   try { await api('POST', '/auth/logout'); } catch { /* the session may already be gone */ }
+  signingOut = false;
+  setCsrf(null); endedNotice = false;
   ctx.me = null;
   location.hash = '#/';
   render();
 });
 
-// Coming back to a tab that sat idle: confirm the session is still valid instead of showing stale pages.
+// Coming back to a tab that sat idle: confirm the session is still valid instead of showing stale pages. This asks the Worker about the
+// stored session only (no Discord call); an ended session is picked up by the shared handler above.
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState !== 'visible' || !ctx.me) return;
-  try { await api('GET', '/api/me'); } catch (e) { if (e instanceof ApiError && e.status === 401) { ctx.me = null; render(); } }
+  try { await api('GET', '/api/session', undefined, { quiet: true }); } catch { /* a 401 is handled centrally; a network hiccup is retried by the next action */ }
 });
 
 window.addEventListener('hashchange', render);

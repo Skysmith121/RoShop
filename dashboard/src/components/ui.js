@@ -93,10 +93,10 @@ export function banner(kind, content) {
   return h('div', { class: `banner ${kind}`, role: kind === 'error' ? 'alert' : 'status' }, icon(glyph, { size: 18 }), h('div', { class: 'banner-body' }, content));
 }
 
-/** Sensitive changes need a login from the last 10 minutes. The button returns to this same page afterwards. */
+/** Shown only when the Worker is set to require a recent login for sensitive changes (REAUTH_WINDOW_MINUTES). The button returns to this same page afterwards. */
 export function reauthBanner() {
   const next = encodeURIComponent(/^#\/[A-Za-z0-9/_-]{0,120}$/.test(location.hash) ? location.hash : '#/');
-  return banner('warn', [h('strong', {}, 'Please confirm it is you.'), h('p', {}, 'This change needs a fresh Discord login (within the last 10 minutes). Nothing was changed. After you confirm, come back and try again.'), h('a', { class: 'btn accent', id: 'reauth', href: `/auth/login?reauth=1&next=${next}` }, 'Confirm with Discord')]);
+  return banner('warn', [h('strong', {}, 'Please confirm it is you.'), h('p', {}, 'This change needs a recent Discord login. Nothing was changed. After you confirm, come back and try again.'), h('a', { class: 'btn accent', id: 'reauth', href: `/auth/login?reauth=1&next=${next}` }, 'Confirm with Discord')]);
 }
 
 /** Show an ApiError (including per-field details) as a banner. */

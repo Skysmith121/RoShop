@@ -241,8 +241,8 @@ test('a token Discord no longer accepts ends the session', async () => {
 
 // ---------------------------------------------------------------- re-authentication
 
-test('sensitive operations need a login within 10 minutes; routine ones do not', async () => {
-  const w = await makeWorker();
+test('with REAUTH_WINDOW_MINUTES set, sensitive operations need a login within that window; routine ones do not', async () => {
+  const w = await makeWorker({ env: { REAUTH_WINDOW_MINUTES: '10' } });
   await seedShop(w, { rbac: grants([ROLE_STAFF, ['view', 'settings.edit', 'webhooks.manage', 'archive.manage']]) });
   const s = await w.login(STAFF);
   w.clock.t += 11 * 60 * 1000;
@@ -264,8 +264,8 @@ test('re-auth uses an explicit consent prompt and returns to the page', async ()
   assert.ok(start.headers.getSetCookie().some((c) => c.includes('rs_next')));
 });
 
-test('payment-method changes and ticket-staff role changes need re-auth; ticket-staff roles are owner-only', async () => {
-  const w = await makeWorker();
+test('with REAUTH_WINDOW_MINUTES set, payment-method changes and ticket-staff role changes need re-auth; ticket-staff roles are owner-only', async () => {
+  const w = await makeWorker({ env: { REAUTH_WINDOW_MINUTES: '10' } });
   const cfg = await seedShop(w, { rbac: grants([ROLE_STAFF, ['view', 'settings.edit']]) });
   cfg.paymentMethods = [{ id: 'gcash', label: 'GCash', instructions: 'Send to 0917', enabled: true, qr: null }];
   await w.db.updateShopConfig(G, cfg);
@@ -287,8 +287,8 @@ test('payment-method changes and ticket-staff role changes need re-auth; ticket-
   assert.equal((await w.api('PUT', `/api/guilds/${G}/shop`, { session: fresh, body: { config: current } })).status, 200);
 });
 
-test('archive confirmation (which leads to deletion) needs a recent login; downloading does not', async () => {
-  const w = await makeWorker();
+test('with REAUTH_WINDOW_MINUTES set, archive confirmation (which leads to deletion) needs a recent login; downloading does not', async () => {
+  const w = await makeWorker({ env: { REAUTH_WINDOW_MINUTES: '10' } });
   await seedShop(w);
   const owner = await w.login(OWNER);
   w.clock.t += 11 * 60 * 1000;
@@ -319,8 +319,8 @@ test('only the real server owner can set up; the setup is queued, not done inlin
   assert.equal(again.json.taskId, r.json.taskId);
 });
 
-test('setup needs the bot in the server and a recent login', async () => {
-  const w = await makeWorker();
+test('setup needs the bot in the server (and, with REAUTH_WINDOW_MINUTES set, a recent login)', async () => {
+  const w = await makeWorker({ env: { REAUTH_WINDOW_MINUTES: '10' } });
   w.fake.guilds.set(OWNER, [{ id: G, name: 'New Guild', owner: true, permissions: '8', icon: null }]);
   const owner = await w.login(OWNER);
   assert.equal((await w.api('POST', `/api/guilds/${G}/setup`, { session: owner, body: { shopName: 'My Shop' } })).json.error, 'bot_not_in_guild');
@@ -415,4 +415,82 @@ test('refresh requests are throttled to one per 30 seconds', async () => {
   const b = await w.api('POST', `/api/guilds/${G}/refresh`, { session: owner });
   assert.equal(a.status, 202);
   assert.equal(b.json.taskId, a.json.taskId);
+});
+
+
+// ---------------------------------------------------------------- one login for the whole dashboard (default)
+
+test('one login covers sensitive and routine operations for the whole session; permissions are still checked on each one', async () => {
+  const w = await makeWorker();
+  const cfg = await seedShop(w, { rbac: grants([ROLE_STAFF, ['view', 'settings.edit', 'webhooks.manage', 'archive.manage']]) });
+  cfg.paymentMethods = [{ id: 'gcash', label: 'GCash', instructions: 'Send to 0917', enabled: true, qr: null }];
+  await w.db.updateShopConfig(G, cfg);
+  const owner = await w.login(OWNER);
+  const staff = await w.login(STAFF);
+  w.clock.t += 3 * 24 * 60 * 60 * 1000; // days later, same login: no new Discord prompt
+  assert.equal((await w.api('PUT', `/api/guilds/${G}/webhook`, { session: staff, body: { channelId: CH_HOOK } })).status, 202);
+  const current = (await w.api('GET', `/api/guilds/${G}/shop`, { session: owner })).json.config;
+  current.paymentMethods[0].label = 'Changed label';
+  assert.equal((await w.api('PUT', `/api/guilds/${G}/shop`, { session: owner, body: { config: current } })).status, 200);
+  // authorization is still independent of authentication: staff with settings.edit cannot change ticket-staff roles (owner only)
+  const edited = JSON.parse(JSON.stringify(current)); edited.ticket.staffRoleIds = [ROLE_STAFF];
+  assert.equal((await w.api('PUT', `/api/guilds/${G}/shop`, { session: staff, body: { config: edited } })).status, 403);
+  // and a stranger with a valid login still gets nothing
+  const stranger = await w.login(STRANGER);
+  assert.equal((await w.api('PUT', `/api/guilds/${G}/webhook`, { session: stranger, body: { channelId: CH_HOOK } })).status, 403);
+});
+
+test('the session still ends when it expires, on logout, and when Discord revokes the token', async () => {
+  const w = await makeWorker();
+  await seedShop(w);
+  const a = await w.login(OWNER);
+  w.clock.t += 7 * 24 * 60 * 60 * 1000 + 1000;
+  assert.equal((await w.api('GET', '/api/session', { session: a })).json.error, 'unauthenticated');
+  const b = await w.login(OWNER);
+  assert.equal((await w.api('GET', '/api/session', { session: b })).status, 200);
+  await w.send('POST', '/auth/logout', { headers: { cookie: b.cookie, origin: BASE, 'x-csrf-token': b.csrf } });
+  assert.equal((await w.api('GET', '/api/session', { session: b })).json.error, 'unauthenticated');
+  const c = await w.login(OWNER);
+  w.fake.tokenUser.clear(); // Discord no longer accepts the token
+  assert.equal((await w.api('GET', `/api/guilds/${G}/shop`, { session: c })).json.error, 'unauthenticated');
+  assert.equal((await w.api('GET', '/api/session', { session: c })).json.error, 'unauthenticated', 'the dead session is gone, not just refused once');
+});
+
+test('/api/session answers from the stored session without asking Discord', async () => {
+  const w = await makeWorker();
+  const s = await w.login(OWNER);
+  const before = w.fake.calls?.length ?? 0;
+  const res = await w.api('GET', '/api/session', { session: s });
+  assert.equal(res.status, 200);
+  assert.deepEqual([res.json.csrfToken, res.json.user.id], [s.csrf, OWNER]);
+  assert.equal(w.fake.calls?.length ?? 0, before, 'no Discord request was made');
+  assert.equal((await w.send('GET', '/api/session')).status, 401);
+});
+
+test('visiting the sign-in link while signed in goes straight back; no second trip to Discord', async () => {
+  const w = await makeWorker();
+  const s = await w.login(OWNER);
+  const again = await w.send('GET', '/auth/login?next=%23%2Fg%2F111%2Fsettings', { headers: { cookie: s.cookie } });
+  assert.equal(again.status, 302);
+  assert.equal(again.headers.get('location'), '/#/g/111/settings');
+  assert.ok(!again.headers.getSetCookie().some((c) => c.includes('rs_oauth')), 'no OAuth state was started');
+  const confirm = await w.send('GET', '/auth/login?reauth=1', { headers: { cookie: s.cookie } });
+  assert.equal(new URL(confirm.headers.get('location')).hostname, 'discord.com', 'an explicit re-confirmation still goes through Discord');
+  const signedOut = await w.send('GET', '/auth/login');
+  assert.equal(new URL(signedOut.headers.get('location')).hostname, 'discord.com');
+});
+
+test('the task runner starts only after a request that queued work', async () => {
+  let drains = 0;
+  const w = await makeWorker({ runner: () => ({ drain: async () => { drains += 1; return { ran: 0, outcomes: [] }; }, refreshGuild: async () => ({ present: true }) }) });
+  await seedShop(w);
+  const owner = await w.login(OWNER);
+  assert.equal((await w.api('POST', `/api/guilds/${G}/refresh`, { session: owner })).json.deduped, false); await w.flush();
+  assert.equal(drains, 1, 'a request that queued a task starts the runner once');
+  const again = await w.api('POST', `/api/guilds/${G}/refresh`, { session: owner }); await w.flush();
+  assert.equal(again.json.deduped, true);
+  assert.equal(drains, 1, 'a successful request that queued nothing does not start it again');
+  const cfg = (await w.api('GET', `/api/guilds/${G}/shop`, { session: owner })).json.config;
+  assert.equal((await w.api('PUT', `/api/guilds/${G}/shop`, { session: owner, body: { config: cfg } })).status, 200); await w.flush();
+  assert.equal(drains, 2, 'saving settings queues a sync and starts the runner');
 });

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { createGuildService } from '../bot/discord/guilds.js';
 import { createQueueWorker } from '../bot/queueWorker.js';
 import { silentLogger } from '../shared/logger.js';
-import { waitForTask } from '../dashboard/src/services/api.js';
+import { api, onSessionEnded, setCsrf, waitForTask } from '../dashboard/src/services/api.js';
 import { OWNED_GUILD, OWNER, startFullStack } from './helpers/fullStack.js';
 import { GUILD, makeDb } from './helpers/factory.js';
 
@@ -102,4 +102,25 @@ test('setup end to end: the owner sees the task succeed and the shop is register
     assert.ok(me.scopes.includes('view'), 'the refreshed identity carries the owner\'s permissions');
     assert.ok(OWNER);
   } finally { await s.stop(); }
+});
+
+test('dashboard: an ended session is reported once, centrally; a missing login or a re-auth request is not an ended session', async () => {
+  let ended = 0;
+  const off = onSessionEnded(() => { ended += 1; });
+  const unauth = () => jsonRes(401, { error: 'unauthenticated', message: 'Please log in.' });
+  await withFetch(async () => unauth(), async () => {
+    setCsrf(null); // never signed in: the sign-in page is simply shown, no "session ended" notice
+    await assert.rejects(() => api('GET', '/api/me', undefined, { quiet: true }), (e) => e.status === 401);
+    assert.equal(ended, 0);
+    setCsrf('csrf-token'); // signed in, then the server says the session is gone (expired, revoked, signed out elsewhere)
+    await assert.rejects(() => api('GET', '/api/guilds/1/shop', undefined, { quiet: true }), (e) => e.status === 401);
+    await assert.rejects(() => api('GET', '/api/guilds/1/status', undefined, { quiet: true }), (e) => e.status === 401);
+    assert.equal(ended, 1, 'every page learns it from the same place, and only once');
+  });
+  setCsrf('csrf-token');
+  await withFetch(async () => jsonRes(401, { error: 'reauth_required', message: 'Please confirm it is you.' }), async () => {
+    await assert.rejects(() => api('PUT', '/api/guilds/1/shop', {}, { quiet: true }), (e) => e.code === 'reauth_required');
+    assert.equal(ended, 1, 'asking for a recent login does not end the session');
+  });
+  off(); setCsrf(null);
 });

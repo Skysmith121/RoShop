@@ -24,7 +24,7 @@ const summarizeBatch = (b) => b && { archiveId: b.archiveId, status: b.status, r
 /** Server-managed access settings are never sent to non-owner views. */
 const publicConfig = (config) => { const { rbac, shopTemplates, ...rest } = config; return rest; }; // saved templates have their own routes
 
-export function registerApiRoutes({ router, db, config, auth, notifier, logger, now, robloxFetch, refreshGuild = null }) {
+export function registerApiRoutes({ router, db, config, auth, notifier, logger, now, robloxFetch, refreshGuild = null, onTaskQueued = () => {} }) {
   // Once the Discord public key is set RoShop runs on HTTP Interactions: the status indicator reads the endpoint, not a bot heartbeat.
   const httpMode = Boolean(config.discordPublicKey);
   const endpointStatus = async () => evaluateEndpointStatus(await db.endpoint.get(), { configured: Boolean(config.discordPublicKey && config.discordToken) }, now());
@@ -54,6 +54,7 @@ export function registerApiRoutes({ router, db, config, auth, notifier, logger, 
     const v = validateTaskPayload(type, payload);
     need(v.ok, 500, 'bad_task');
     const r = await db.tasks.enqueue({ guildId, type, payload: v.value });
+    onTaskQueued();
     logger.info('task queued', { type, guildId, deduped: r.deduped });
     return r;
   }
@@ -68,6 +69,11 @@ export function registerApiRoutes({ router, db, config, auth, notifier, logger, 
     need(snap?.botPresent, 409, 'bot_not_in_guild', 'The bot is not in this server yet.');
     return snap;
   }
+
+  // ------------------------------------------------------------------ the shared session
+  // Is the one dashboard session still valid? Answers from the stored session only (no Discord call), so pages and returning tabs can
+  // check cheaply. Roles and permissions are NOT read from here: every protected operation still authorises itself live.
+  add('GET', '/api/session', async (c) => ({ user: { id: c.session.user.id, name: c.session.user.name }, csrfToken: c.session.csrf, expiresAt: c.session.expiresAt, serverTime: new Date(now()).toISOString() }));
 
   // ------------------------------------------------------------------ who am I
   add('GET', '/api/me', async (c) => {

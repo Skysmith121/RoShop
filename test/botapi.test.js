@@ -221,8 +221,8 @@ test('replacing the channel stores the new webhook; removal deletes only the mat
   assert.equal((await w.db.webhooks.describe(G)).configured, false);
 });
 
-test('webhook management needs its own scope and a recent login; the test button is routine', async () => {
-  const w = await makeWorker();
+test('with REAUTH_WINDOW_MINUTES set, webhook management needs its own scope and a recent login; the test button is routine', async () => {
+  const w = await makeWorker({ env: { REAUTH_WINDOW_MINUTES: '10' } });
   await seedShop(w, { rbac: { grants: [{ roleId: ROLE_STAFF, scopes: ['view', 'webhooks.manage'] }] } });
   await installWebhook(w);
   const staff = await w.login(STAFF);

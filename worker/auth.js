@@ -3,7 +3,7 @@
 // Sessions hold identity and authentication time only (plus the user's Discord token, encrypted,
 // so access can be re-checked live). They never hold roles, permissions or guild lists.
 
-import { DISPLAY_CACHE_MS, OAUTH_STATE_TTL_MS, REAUTH_WINDOW_MS, SCOPES, SESSION_TTL_MS } from '../shared/constants.js';
+import { DISPLAY_CACHE_MS, OAUTH_STATE_TTL_MS, SCOPES, SESSION_TTL_MS } from '../shared/constants.js';
 import { sha256Hex } from '../shared/crypto.js';
 import { randomToken } from '../shared/ids.js';
 import { hasAny, scopesFor } from '../shared/rbac.js';
@@ -17,6 +17,10 @@ export function createAuth({ config, db, vault, discord, logger, now = () => Dat
   const prefix = secure ? '__Host-' : '';
   const names = { session: `${prefix}rs_session`, state: `${prefix}rs_oauth`, next: `${prefix}rs_next` };
   const redirectUri = `${config.baseUrl}/auth/callback`;
+  // One login covers the session. A shorter window for sensitive changes is an opt-in (REAUTH_WINDOW_MINUTES); the session itself is still
+  // bounded by its own expiry, logout, and a live check of the person's Discord token and roles on every protected request.
+  const reauthWindowMs = config.reauthWindowMinutes > 0 ? config.reauthWindowMinutes * 60_000 : SESSION_TTL_MS;
+  const safeNext = (next) => (NEXT_RE.test(next ?? '') ? next : '');
   const displayCache = new Map(); // session hash -> { at, guilds } (non-sensitive display data only)
   const iso = (ms) => new Date(ms).toISOString();
   const clearAll = () => Object.values(names).map((n) => serializeCookie(n, '', { maxAge: 0, secure }));
@@ -130,7 +134,7 @@ export function createAuth({ config, db, vault, discord, logger, now = () => Dat
     const ownerEntry = (guildId) => once(`o:${guildId}`, () => live((t) => discord.getGuildEntry(guildId, t)));
     const isOwner = async (guildId) => (await ownerEntry(guildId))?.owner === true;
 
-    const recent = () => Date.parse(session.createdAt) + REAUTH_WINDOW_MS >= now();
+    const recent = () => Date.parse(session.createdAt) + reauthWindowMs >= now();
     const requireRecent = () => {
       if (!recent()) throw new HttpError(401, 'reauth_required', 'Please confirm it is you to continue.');
     };
@@ -192,5 +196,5 @@ export function createAuth({ config, db, vault, discord, logger, now = () => Dat
     }
   }
 
-  return { names, secure, loginRedirect, finishLogin, getSession, destroy, forRequest, displayGuilds: (session) => displayGuilds(session, { __list: listGuildsLive }), clearAll, openToken };
+  return { names, secure, safeNext, loginRedirect, finishLogin, getSession, destroy, forRequest, displayGuilds: (session) => displayGuilds(session, { __list: listGuildsLive }), clearAll, openToken };
 }

@@ -107,12 +107,15 @@ export function createTicketService({ db, rest, logger, roblox, config, notifier
   const BUSY = 'Another action on this is still running. Please wait a few seconds and try again.';
 
   // ---------------------------------------------------------------- permissions
+  // One live owner lookup per interaction: a step that checks permission twice (button, then again under the lock) asks Discord once.
+  const ownerLookups = new WeakMap();
+  const ownerOf = (i) => { if (!ownerLookups.has(i)) ownerLookups.set(i, liveOwnerId(rest, i.guild_id)); return ownerLookups.get(i); };
   /** Roles in the payload decide first (no Discord call). Only when they do not grant the step is the owner asked, live. */
   async function authorize(i, cfg, row, scope) {
     const actor = { userId: userOf(i), roleIds: i.member?.roles ?? [] };
     const can = (ownerId) => canActAsStaff(actor, { ownerId }, cfg, row, scope, { allowOwnerSelfResolve: allowSelf });
     if (can(null)) return { ok: true };
-    const ownerId = await liveOwnerId(rest, i.guild_id);
+    const ownerId = await ownerOf(i);
     if (ownerId === null) return { ok: false, message: 'Could not confirm your permissions right now. Nothing was changed. Please try again in a moment.' };
     if (can(ownerId)) return { ok: true };
     const own = actor.userId === row.customerId && actorScopes(actor, { ownerId }, cfg).has(scope);
@@ -613,7 +616,7 @@ export function createTicketService({ db, rest, logger, roblox, config, notifier
   }
 
   /** One attempt to store the record. Never throws. */
-  async function attemptRecord(row, cfg, { by = null } = {}) {
+  async function attemptRecord(row, cfg, { by = null, repeat = false } = {}) {
     const r = row.resolution;
     if (!r || r.done || r.ambiguous) return;
     let status;
@@ -643,6 +646,7 @@ export function createTicketService({ db, rest, logger, roblox, config, notifier
         await db.tickets.deleteTimer(row.ticketId, 'resolution_retry').catch(() => {}); // retrying cannot fix this
         return notice('attention', 'The dashboard refused this record, so it was not saved. Staff attention is needed; the ticket stays open.');
       default: // unavailable: the resolution_retry timer brings it back
+        if (repeat) return undefined; // the "saving…" notice is already on the ticket from the first attempt: a timer retry does not re-read and re-edit the message every few minutes
         return notice('pending', 'Saving the transaction record… the ticket will close automatically once it is stored. Retrying if the database is unreachable.');
     }
   }
@@ -681,7 +685,7 @@ export function createTicketService({ db, rest, logger, roblox, config, notifier
     try {
       const { ticket: row0 } = await db.tickets.contextByChannel(i.channel_id, i.guild_id);
       if (!row0 || row0.status === S.CLOSED) return void (await edit(i, 'Use /cancel inside an active order ticket.'));
-      const owner = await liveOwnerId(rest, i.guild_id);
+      const owner = await ownerOf(i);
       if (owner === null) return void (await edit(i, 'Could not confirm who owns this server right now. Nothing was changed. Please try again in a moment.'));
       if (owner !== userOf(i)) return void (await edit(i, 'Only the server owner can use /cancel.'));
       const reason = String(i.data.options?.find((o) => o.name === 'reason')?.value ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
@@ -719,14 +723,15 @@ export function createTicketService({ db, rest, logger, roblox, config, notifier
     await closeChannel(row, cfg).catch((e) => { if (!gone(e)) logger.warn('could not close the unpaid ticket channel', { error: e }); });
   }
 
-  async function processTimer(t) {
+  async function processTimer(t, run = {}) {
     const row = await db.tickets.getById(t.ticketId);
     if (!row) return void (await db.tickets.deleteTimer(t.ticketId, t.kind));
     const shop = await db.getShop(row.guildId);
     const cfg = shop?.config ?? null;
     if (t.kind === 'unpaid_close') {
       if (row.status !== S.AWAITING_PAYMENT || row.resolution) return void (await db.tickets.deleteTimer(t.ticketId, t.kind));
-      if (!(await messageContentOn({ fresh: true }))) return; // without the Message Content intent a receipt cannot be seen, so nothing is closed (checked live, never from the cache)
+      run.intent ??= messageContentOn({ fresh: true }); // read live once per run, shared by every due ticket in it
+      if (!(await run.intent)) return; // without the Message Content intent a receipt cannot be seen, so nothing is closed (checked live, never from the cache)
       let messages;
       try { messages = await rest.listMessages(row.channelId, PROOF_SCAN); } catch (e) {
         if (gone(e)) { await db.tickets.update(row.ticketId, row.version, { status: S.CLOSED, closedAt: iso() }, iso(), { clearTimerKinds: ['unpaid_close'] }); return; }
@@ -741,7 +746,7 @@ export function createTicketService({ db, rest, logger, roblox, config, notifier
     }
     if (t.kind === 'resolution_retry') {
       if (!row.resolution || row.resolution.done || row.resolution.ambiguous) return void (await db.tickets.deleteTimer(t.ticketId, t.kind));
-      await attemptRecord(row, cfg);
+      await attemptRecord(row, cfg, { repeat: true });
       const after = await db.tickets.getById(t.ticketId);
       if (after?.resolution?.done || after?.resolution?.ambiguous) await db.tickets.deleteTimer(t.ticketId, t.kind);
     }
@@ -751,9 +756,10 @@ export function createTicketService({ db, rest, logger, roblox, config, notifier
   async function runDueTimers({ limit = MAX_TIMERS_PER_RUN } = {}) {
     const due = await db.tickets.dueTimers(iso(), limit);
     let done = 0; let failed = 0;
+    const run = {};
     for (const t of due) {
       if (!(await db.tickets.claimTimer(t, iso(now() + TIMER_LEASE_MS)))) continue; // another run has it
-      try { await processTimer(t); done += 1; } catch (e) { failed += 1; logger.warn('ticket timer failed; it will be tried again', { kind: t.kind, error: e }); }
+      try { await processTimer(t, run); done += 1; } catch (e) { failed += 1; logger.warn('ticket timer failed; it will be tried again', { kind: t.kind, error: e }); }
     }
     return { due: due.length, done, failed };
   }

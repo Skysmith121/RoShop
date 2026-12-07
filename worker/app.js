@@ -38,7 +38,9 @@ export function createWorkerApp({ config, db, vault, discord, auth, notifier, lo
 
   const api = createRouter();
   const internal = createRouter();
-  registerApiRoutes({ router: api, db, config, auth, notifier, logger, now, robloxFetch, refreshGuild: taskRunner ? taskRunner.refreshGuild : null });
+  // Counts tasks the dashboard queues, so the task runner is only started after a request that actually queued something.
+  let tasksQueued = 0;
+  registerApiRoutes({ router: api, db, config, auth, notifier, logger, now, robloxFetch, refreshGuild: taskRunner ? taskRunner.refreshGuild : null, onTaskQueued: () => { tasksQueued += 1; } });
   const bot = createBotApi({ db, config, vault, notifier, logger, now });
   internal.add('POST', '/internal/transactions', (c) => bot.recordTransaction(c.body, c.ctx));
   internal.add('GET', '/internal/shops', () => bot.listShops());
@@ -133,7 +135,12 @@ export function createWorkerApp({ config, db, vault, discord, auth, notifier, lo
     need(await allowed('auth', ip), 429, 'rate_limited');
     const { pathname } = url;
     if (pathname === '/auth/login' && method === 'GET') {
-      const { location, cookies } = await auth.loginRedirect({ reauth: url.searchParams.get('reauth') === '1', next: url.searchParams.get('next') ?? '' });
+      const reauth = url.searchParams.get('reauth') === '1';
+      const next = url.searchParams.get('next') ?? '';
+      // Already signed in: one login covers the whole dashboard, so go straight back instead of sending the person to Discord again.
+      // (An explicit re-confirmation, reauth=1, still goes through Discord.) A session Discord has since ended is caught by the next API call.
+      if (!reauth && await auth.getSession(request)) return redirect(`/${auth.safeNext(next)}`);
+      const { location, cookies } = await auth.loginRedirect({ reauth, next });
       return redirect(location, cookies);
     }
     if (pathname === '/auth/callback' && method === 'GET') {
@@ -185,9 +192,11 @@ export function createWorkerApp({ config, db, vault, discord, auth, notifier, lo
       if (method !== 'DELETE') need(/^application\/json/i.test(request.headers.get('content-type') ?? ''), 415, 'unsupported_media_type');
       body = parseJson(await readText(request, 128 * 1024));
     }
+    const queuedBefore = tasksQueued;
     const result = await found.route.handler({ request, url, params: found.params, body, session, az: auth.forRequest(session), ctx });
     // A change that queued dashboard work (setup, sync, publish, webhook) is carried out right away, after the reply is sent.
-    if (taskRunner && method !== 'GET') ctx.waitUntil(taskRunner.drain().catch((e) => logger.warn('could not run queued tasks', { error: e })));
+    // A request that queued nothing does not start the runner (the 5-minute trigger remains the safety net for anything left over).
+    if (taskRunner && method !== 'GET' && tasksQueued !== queuedBefore) ctx.waitUntil(taskRunner.drain().catch((e) => logger.warn('could not run queued tasks', { error: e })));
     return toResponse(result);
   }
 

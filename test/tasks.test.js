@@ -33,6 +33,7 @@ function makeDiscord() {
     const method = init.method ?? 'GET'; const path = url.pathname.replace('/api/v10', '');
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
     calls.push({ method, path, body, auth: init.headers?.authorization });
+    if (s.down) return json(500, { message: 'Discord is having trouble' });
     let m;
     if (path === `/guilds/${G}` && method === 'GET') return s.inGuild ? json(200, { id: G, owner_id: s.owner }) : json(403, { code: 50001, message: 'Missing Access' });
     if (path === `/guilds/${G}/channels` && method === 'GET') return s.inGuild ? json(200, [...s.channels.values()].filter((c) => c.guild_id === G)) : json(403, { code: 50001 });
@@ -286,4 +287,29 @@ test('cron safety net: queued tasks that did not run right away are run by the 5
   const out = await runScheduled({ db: s.w.db, vault: s.w.vault, discord: { revoke: async () => {} }, logger: silentLogger, tasks: s.runner });
   assert.ok(out.queuedTasks && !out.queuedTasks.error);
   assert.equal((await s.taskOf(t.taskId)).status, 'succeeded');
+});
+
+test('setup "check again": a cached "bot not in this server" is re-read from Discord, and a failed read is reported, not shown as "absent"', async () => {
+  const s = await setup({ seed: false });
+  s.w.fake.guilds.set(OWNER, [{ id: G, name: 'Test Guild', owner: true, permissions: '8', icon: null }]);
+  const session = await s.w.login(OWNER);
+  const status = async (q = '') => (await s.w.api('GET', `/api/guilds/${G}/status${q}`, { session })).json;
+  s.d.inGuild = false;
+  assert.deepEqual([(await status()).botPresent, (await status()).refreshFailed], [false, false]);
+  s.d.inGuild = true; // the owner adds the bot; the cached answer is still "absent" and not yet expired
+  const again = await status('?fresh=1');
+  assert.deepEqual([again.botPresent, again.refreshed, again.refreshFailed], [true, true, false], 'check again reads Discord, not the cache');
+  assert.equal((await s.w.db.snapshots.get(G)).botPresent, true);
+
+  s.d.inGuild = false; await status(); // cached "absent" again
+  s.d.inGuild = true; // even without the button, a cached "absent" is re-read rather than trusted
+  assert.equal((await status()).botPresent, true);
+
+  // Discord itself failing (outage) must not be reported as "the bot is missing"
+  await s.w.db.snapshots.upsert({ guildId: G, botPresent: false, channels: [], roles: [] });
+  s.d.down = true;
+  const failed = await status('?fresh=1');
+  assert.deepEqual([failed.refreshFailed, failed.refreshed], [true, false]);
+  s.d.down = false;
+  assert.deepEqual([(await status('?fresh=1')).botPresent, (await status('?fresh=1')).refreshFailed], [true, false], 'a retry after the outage succeeds');
 });

@@ -46,8 +46,10 @@ private tickets; the owner runs the shop from a web dashboard.
 * Nobody can resolve their own order.
 * Access is checked against Discord **live on every request** (current membership and roles), and queued bot tasks are
   checked **again when the bot runs them**. If Discord cannot confirm, nothing is shown or done.
-* Sensitive changes (setup, access, staff roles, payment methods, webhook, archive confirmation) need a Discord login
-  from the **last 10 minutes**. Sessions last 7 days from login (never longer than Discord's own access token).
+* One Discord login covers the whole dashboard. Sessions last 7 days from login (never longer than Discord's own access token)
+  and end on logout, on expiry, or as soon as Discord stops accepting the token. Sensitive changes (setup, access, staff roles,
+  payment methods, webhook, archive confirmation) are still owner/role-checked live on every request. To also ask for a recent
+  login on those, set `REAUTH_WINDOW_MINUTES` (for example `10`); leave it unset or `0` for one login per session.
 * `/roshop-qr` (uploading a payment QR) is for the server owner only.
 
 ## Privacy

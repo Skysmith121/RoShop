@@ -75,6 +75,9 @@ export function loadWorkerConfig(env) {
     discordToken: r.str('DISCORD_TOKEN', { required: false, min: 30, fallback: '' }),
     discordPublicKey: r.str('DISCORD_PUBLIC_KEY', { required: false, fallback: '' }).toLowerCase(),
     allowOwnerSelfResolve: r.bool('ALLOW_OWNER_SELF_RESOLVE', false), // testing aid: lets the owner resolve their own order
+    // Optional hardening. 0 (the default) = one Discord login covers the whole session; sensitive changes are still owner/role-checked live.
+    // A number of minutes (for example 10) makes sensitive changes ask for a login that recent, as older versions always did.
+    reauthWindowMinutes: Number(r.str('REAUTH_WINDOW_MINUTES', { required: false, fallback: '0' })) || 0,
     encryptionKey: r.str('ENCRYPTION_KEY', { min: 32 }),
     encryptionKeyVersion: Number(r.str('ENCRYPTION_KEY_VERSION', { required: false, fallback: '1' })),
     encryptionKeyPrevious: r.str('ENCRYPTION_KEY_PREVIOUS', { required: false, fallback: '' }),
